@@ -149,12 +149,95 @@ run_in_container() {
     ' guard "${WORK_DIR}/src" "$@"
 }
 
+# --- Native macOS app (no container) -----------------------------------------
+# The macOS app cannot be built in a container: it needs Xcode 26+ (with the
+# Metal Toolchain) and Zig on a Mac. CI (.github/workflows/release.yml) does
+# this on GitHub's macOS runners. It uses the coretext_harfbuzz font backend:
+# CoreText finds and rasterizes fonts, HarfBuzz shapes, so the audited
+# HarfBuzz RTL patches apply unchanged.
+MACOS_ZIG_ARGS=(-Dfont-backend=coretext_harfbuzz)
+MACOS_APP_NAME="Ghostty RTL"
+MACOS_BUNDLE_ID="com.sahartich.ghostty-rtl"
+
+require_macos_toolchain() {
+  if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "error: '${cmd}' only runs on macOS." >&2
+    exit 1
+  fi
+  if ! command -v zig >/dev/null 2>&1; then
+    echo "error: zig not found on PATH (Zig 0.17.x required)." >&2
+    exit 1
+  fi
+  if ! xcodebuild -version >/dev/null 2>&1; then
+    echo "error: full Xcode 26+ is required (Command Line Tools alone are not enough)." >&2
+    exit 1
+  fi
+}
+
+plist_set() {
+  local plist="$1" key="$2" value="$3"
+  /usr/libexec/PlistBuddy -c "Set :${key} ${value}" "${plist}" 2>/dev/null ||
+    /usr/libexec/PlistBuddy -c "Add :${key} string ${value}" "${plist}"
+}
+
+macos_build() {
+  require_macos_toolchain
+  prepare_src
+  (cd "${WORK_DIR}/src" && zig build -Doptimize=ReleaseFast "${MACOS_ZIG_ARGS[@]}" "$@")
+
+  local app_src="${WORK_DIR}/src/macos/build/ReleaseLocal/Ghostty.app"
+  local app_out="${DIST_DIR}/${MACOS_APP_NAME}.app"
+  local plist="${app_out}/Contents/Info.plist"
+  rm -rf "${app_out}"
+  ditto "${app_src}" "${app_out}"
+
+  # Own identity, so it installs next to stock Ghostty.app without sharing its
+  # bundle ID or preferences.
+  plist_set "${plist}" CFBundleIdentifier "${MACOS_BUNDLE_ID}"
+  plist_set "${plist}" CFBundleName "${MACOS_APP_NAME}"
+  plist_set "${plist}" CFBundleDisplayName "${MACOS_APP_NAME}"
+  plist_set "${plist}" GhosttyRTLCommit "$(git -C "${REPO_DIR}" rev-parse HEAD)"
+  # Never let Sparkle "update" this build to stock Ghostty: without the public
+  # EdDSA key Sparkle refuses every update, and automatic checks stay off.
+  /usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "${plist}" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Delete :SUEnableAutomaticChecks" "${plist}" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :SUEnableAutomaticChecks bool false" "${plist}"
+
+  # Info.plist changed, so re-sign the outer bundle (ad-hoc, keeping the
+  # entitlements Xcode applied). Nested frameworks keep their signatures.
+  codesign --force --sign - --preserve-metadata=entitlements,flags "${app_out}"
+  codesign --verify --strict --verbose=1 "${app_out}"
+  echo "==> Built: ${app_out}"
+}
+
+macos_test() {
+  require_macos_toolchain
+  prepare_src
+  if [[ $# -gt 0 ]]; then
+    (cd "${WORK_DIR}/src" && zig build test "${MACOS_ZIG_ARGS[@]}" "$@")
+  else
+    local filter
+    for filter in hebrew font renderer config; do
+      (cd "${WORK_DIR}/src" && zig build test "${MACOS_ZIG_ARGS[@]}" -Dtest-filter="${filter}" --summary all)
+    done
+  fi
+}
+
 cmd="${1:-build}"
 shift || true
 
-echo "==> Engine: ${ENGINE} | Target: linux/${TARGET_ARCH} | Image: ${IMAGE_NAME}"
+case "${cmd}" in
+  macos | macos-test) echo "==> Native macOS build (font backend: coretext_harfbuzz)" ;;
+  *) echo "==> Engine: ${ENGINE} | Target: linux/${TARGET_ARCH} | Image: ${IMAGE_NAME}" ;;
+esac
 
 case "${cmd}" in
+  macos)
+    macos_build "$@"
+    ;;
+  macos-test)
+    macos_test "$@"
+    ;;
   image)
     build_image
     ;;
@@ -197,6 +280,7 @@ case "${cmd}" in
     ;;
   *)
     echo "Usage: [CONTAINER_ENGINE=docker|podman] [TARGET_ARCH=x86_64|aarch64] $0 {image|prepare|test|build|check|shell} [extra zig args...]" >&2
+    echo "       $0 {macos|macos-test} [extra zig args...]   (native macOS app; needs Xcode 26+ and Zig)" >&2
     exit 1
     ;;
 esac

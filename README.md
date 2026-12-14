@@ -2,7 +2,7 @@
 
 # ghostty-rtl
 
-**Audited, reproducible RTL & BiDi build of [Ghostty](https://github.com/ghostty-org/ghostty) for Linux.**
+**Audited, reproducible RTL & BiDi build of [Ghostty](https://github.com/ghostty-org/ghostty) for macOS and Linux.**
 
 Proper Hebrew, Arabic, and Persian rendering — with automatic RTL right-alignment, logical copy-paste, and TUI pane isolation — without trusting a prebuilt third-party fork.
 
@@ -67,12 +67,35 @@ flowchart LR
 
 ---
 
-## Quick Start
+## Install a Release
+
+Prebuilt, CI-built downloads are on the [Releases page](https://github.com/sahartich/ghostty-rtl/releases). Each one is built from this repo by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's runners, so its build log is public.
+
+**macOS** (Apple Silicon and Intel): download `ghostty-rtl-macos-universal.zip`, unzip, and move `Ghostty RTL.app` to `/Applications`. It runs next to your normal Ghostty, has its own bundle ID (`com.sahartich.ghostty-rtl`), reads the same `~/.config/ghostty/config`, and can't auto-update itself back to stock Ghostty.
+
+```bash
+gh release download --repo sahartich/ghostty-rtl --pattern 'ghostty-rtl-macos-universal.zip*'
+shasum -a 256 -c ghostty-rtl-macos-universal.zip.sha256
+ditto -x -k ghostty-rtl-macos-universal.zip /Applications
+```
+
+The app is ad-hoc signed, not notarized by Apple. If you download it in a browser instead, clear the quarantine flag once: `xattr -dr com.apple.quarantine "/Applications/Ghostty RTL.app"`.
+
+**Linux** (Fedora 44, `x86_64`): `ghostty-rtl-linux-x86_64-fedora44.tar.gz` contains `bin/ghostty` and its resources.
+
+### Cutting a release
+
+Add the version to `CHANGELOG.md`, then push a `vX.Y.Z` tag. CI runs the patch audit, the macOS and Linux test suites, builds both, and publishes the release. Running the workflow manually (Actions → build-and-release → Run workflow) builds and tests without publishing.
+
+---
+
+## Build It Yourself
 
 ### Prerequisites
 
-- **Build host:** Linux or macOS (Apple Silicon or Intel) with **`git`** and **Docker** (Docker Engine, Docker Desktop, or OrbStack). Podman works too, opt-in via `CONTAINER_ENGINE=podman`.
-- **Run host:** **Fedora 44** (`x86_64` or `aarch64`) with Ghostty's standard runtime libraries installed (already present if system Ghostty is installed). The output is a Linux GTK binary, so it does not run on macOS.
+- **Linux binary, build host:** Linux or macOS (Apple Silicon or Intel) with **`git`** and **Docker** (Docker Engine, Docker Desktop, or OrbStack). Podman works too, opt-in via `CONTAINER_ENGINE=podman`.
+- **Linux binary, run host:** **Fedora 44** (`x86_64` or `aarch64`) with Ghostty's standard runtime libraries installed (already present if system Ghostty is installed). The output is a Linux GTK binary, so it does not run on macOS.
+- **macOS app:** a Mac with full **Xcode 26+** (plus its Metal Toolchain) and **Zig 0.17.x** on `PATH`. No container is involved. Without Xcode, use the [releases](#install-a-release) instead.
 
 ### Build & Run
 
@@ -107,6 +130,8 @@ CONTAINER_ENGINE=podman ./build.sh build
 | `./build.sh check` | Checks `dist/bin/ghostty` inside the builder: `ldd` linkage, `--version`, `+validate-config` |
 | `./build.sh image` | Rebuilds the `ghostty-rtl-builder:f44-<arch>` builder image |
 | `./build.sh shell` | Drops into an interactive container shell with Zig `0.17.1` and patched source mounted |
+| `./build.sh macos` | Builds the native macOS app into `./dist/Ghostty RTL.app` (Xcode + Zig, no container) |
+| `./build.sh macos-test` | Runs the `hebrew`, `font`, `renderer`, and `config` suites natively on macOS |
 
 | Environment variable | Default | Effect |
 | --- | --- | --- |
@@ -114,7 +139,11 @@ CONTAINER_ENGINE=podman ./build.sh build
 | `TARGET_ARCH` | host CPU (`uname -m`) | `x86_64` or `aarch64`: Linux architecture of the builder image and the output binary |
 | `WORK_DIR` | `/tmp/ghostty-rtl-work` (Linux), `~/Library/Caches/ghostty-rtl-work` (macOS) | Where the patched upstream checkout and Zig cache live. On macOS it must be a folder the container VM shares (anything under your home directory works) |
 
-### Building on macOS
+### The macOS app
+
+`./build.sh macos` builds Ghostty's own macOS app with the `coretext_harfbuzz` font backend: CoreText finds and draws fonts, HarfBuzz shapes text. The RTL patches live in the HarfBuzz shaper, so they apply to the Mac app unchanged. Stock macOS Ghostty shapes with CoreText, which these patches don't touch.
+
+### Building the Linux binary from macOS
 
 Install a Docker engine and start it, then use the same commands. Any of these works: Docker Desktop, OrbStack, or Colima (`brew install colima docker && colima start --vm-type vz --vz-rosetta`). The work tree lives in `~/Library/Caches/ghostty-rtl-work`, because Colima only shares your home directory with its VM. On Apple Silicon the default is a native `aarch64` build, which is the quick way to run the test suite while working on patches. To produce a binary for an `x86_64` Fedora machine, build under emulation (slower). This needs BuildKit (`docker buildx`): Docker Desktop and OrbStack include it, with Colima run `brew install docker-buildx`. Building on the Fedora machine itself is simpler and faster:
 
@@ -123,7 +152,7 @@ TARGET_ARCH=x86_64 ./build.sh build
 TARGET_ARCH=x86_64 ./build.sh check
 ```
 
-Copy `dist/` to the Fedora machine to run it. The output is always a Linux GTK binary; this does not produce an RTL-enabled macOS `Ghostty.app`. Each architecture gets its own builder image; `dist/` holds whichever architecture you built last.
+Copy `dist/` to the Fedora machine to run it. This is a Linux GTK binary; for the Mac app, see above. Each architecture gets its own builder image; `dist/` holds whichever architecture you built last.
 
 ---
 
@@ -163,7 +192,7 @@ grep -nE '^\+.*(http://|https://|@cImport|@embedFile|extern |asm |std\.c\.|std\.
 
 ## Test Coverage
 
-Upstream PR `#15386` was only manually verified on macOS CoreText. Every patch in `ghostty-rtl` is verified on **Linux / HarfBuzz / FreeType / OpenGL** via `./build.sh test`:
+Upstream PR `#15386` was only manually verified on macOS CoreText. Every patch in `ghostty-rtl` is verified on **Linux / HarfBuzz / FreeType / OpenGL** via `./build.sh test`, and CI also runs the suites on **macOS / CoreText + HarfBuzz / Metal** via `./build.sh macos-test`. Linux results:
 
 | Suite | Result |
 | --- | --- |
@@ -182,7 +211,8 @@ Upstream PR `#15386` was only manually verified on macOS CoreText. Every patch i
 - **Per-row wrapped continuation lines:** Direction is resolved per row/pane segment. If a multi-line Hebrew paragraph wraps onto a second row whose first strong character is an English word, row 2 will align LTR.
 - **Pinned upstream version:** `dist/bin/ghostty` does not auto-update via `dnf`. Rebase patches onto a newer Ghostty commit in `build.sh` when needed, or retire it once upstream Ghostty ships native BiDi.
 - **Other Linux distros:** `Containerfile` targets Fedora 44 (`x86_64` / `aarch64`). On Ubuntu/Arch/Debian, swap the `FROM` image and package install lines in `Containerfile`; the patches themselves are distro-agnostic.
-- **No native macOS app:** macOS can *build* the Linux binary via Docker, but there is no RTL-enabled macOS `Ghostty.app`. The macOS CoreText shaper changes were stripped from `0001-rtl-bidi.patch` to keep the Linux audit minimal, and a native app build needs Xcode on the host.
+- **macOS uses HarfBuzz shaping, not CoreText shaping:** the Mac app is built with `coretext_harfbuzz`, so text shaping can differ slightly from stock macOS Ghostty for some fonts. The CoreText shaper changes from upstream PR `#15386` were stripped from `0001-rtl-bidi.patch` to keep the audit minimal.
+- **macOS app is not notarized:** it's ad-hoc signed by CI, so a browser download needs the quarantine flag cleared once (see [Install a Release](#install-a-release)).
 
 ---
 
@@ -190,6 +220,7 @@ Upstream PR `#15386` was only manually verified on macOS CoreText. Every patch i
 
 ```bash
 rm -rf dist /tmp/ghostty-rtl-work ~/Library/Caches/ghostty-rtl-work
+rm -rf "/Applications/Ghostty RTL.app"   # macOS app, if installed
 docker rmi ghostty-rtl-builder:f44-x86_64 ghostty-rtl-builder:f44-aarch64   # optional (or: podman rmi ...)
 ```
 
