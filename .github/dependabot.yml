@@ -1,0 +1,13 @@
+# Keeps the SHA-pinned GitHub Actions current. Dependabot updates the pin and
+# the version comment together, so pins stay auditable.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

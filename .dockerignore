@@ -1,0 +1,5 @@
+# The builder images only need these files; keep dist/ and the rest out of
+# the build context. Docker and Podman both read this file.
+*
+!containers/install-zig.sh
+!packaging/deps-*.txt

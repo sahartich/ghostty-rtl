@@ -1,0 +1,13 @@
+#!/bin/sh
+# Ghostty RTL launcher, installed as /usr/bin/ghostty-rtl.
+#
+# Runs the build in /opt/ghostty-rtl under its own application ID (the GTK
+# app ID, Wayland app ID, X11 WM_CLASS and D-Bus name), so it runs next to the
+# distro's ghostty package without sharing its single-instance process.
+#
+# CLI actions (`ghostty-rtl +list-fonts`, `+validate-config`, ...) parse
+# their own flags and reject --class, so pass those through unchanged.
+case "${1-}" in
+  +*) exec /opt/ghostty-rtl/bin/ghostty "$@" ;;
+esac
+exec /opt/ghostty-rtl/bin/ghostty --class=com.sahartich.ghostty-rtl "$@"

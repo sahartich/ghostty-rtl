@@ -6,16 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
 ### Added
-- **macOS app, `Ghostty RTL.app`:** `./build.sh macos` builds Ghostty's native macOS app with the `coretext_harfbuzz` font backend (CoreText fonts, HarfBuzz shaping), so the existing HarfBuzz RTL patches apply unchanged. The app gets its own bundle ID (`com.sahartich.ghostty-rtl`) and name, so it installs next to stock Ghostty, and drops Sparkle's `SUPublicEDKey` so it can never auto-update to stock Ghostty. `./build.sh macos-test` runs the `hebrew`, `font`, `renderer`, and `config` suites natively.
-- **CI and GitHub Releases** (`.github/workflows/release.yml`): on GitHub's runners, audits the patches, then tests and builds the macOS app (Xcode 26.6, SHA256-verified Zig `0.17.1` for `aarch64-macos`) and the Fedora 44 Linux binary. A `vX.Y.Z` tag publishes both as a GitHub Release with `.sha256` files; manual runs build and test only. All actions are pinned by commit SHA.
-- **Docker support, and building from macOS:** `build.sh` now uses Docker by default, with Podman opt-in via `CONTAINER_ENGINE=podman`. The work tree is checked out and patched on the host with git, and compilation runs in Docker Desktop/OrbStack on macOS, Docker Engine on Linux, or Podman. The build runs as root in the container (Ghostty's `os.passwd` test needs a real `/etc/passwd` user). On Linux, Docker hands `dist/` and the work dir back to you with `chown` after each run; rootless Podman and macOS file sharing already write files as you. SELinux `:Z` relabeling is applied only on Linux hosts. On macOS the work dir defaults to `~/Library/Caches/ghostty-rtl-work`, since Colima and Podman machine only share the home directory, and `build.sh` stops with a clear error if the container sees an empty source mount.
-- **`aarch64` builds:** new `TARGET_ARCH` (defaults to the host CPU) selects `linux/amd64` or `linux/arm64`. `Containerfile` now verifies the official Zig `0.17.1` `aarch64-linux` tarball (SHA256 `a1546d56…7795`) alongside `x86_64`, so Apple Silicon Macs build natively. Building for another architecture on Docker needs BuildKit (`docker buildx`); without it, `build.sh` stops with a clear message, because the legacy builder silently builds for the engine's own architecture.
-- `./build.sh check`: runs the `ldd` / `--version` / `+validate-config` sanity checks inside the builder, so they also work from macOS.
+- **macOS app, `Ghostty RTL.app`** (universal: Apple Silicon and Intel, macOS 13+). Built natively with Xcode + Zig and the `coretext_harfbuzz` font backend: CoreText finds and draws fonts, HarfBuzz shapes, so the same audited patches drive macOS and Linux. It has its own bundle ID (`com.sahartich.ghostty-rtl`) and name, installs next to stock Ghostty, and has Sparkle's `SUPublicEDKey` removed so it can never auto-update into stock Ghostty. Build with `./build.sh macos`, test with `./build.sh macos-test`.
+- **Ubuntu 26.10 builds** (`containers/ubuntu-26.10.Containerfile`). Ubuntu 26.04 LTS isn't supported: it ships blueprint-compiler 0.19, and Ghostty needs 0.20 or newer.
+- **Native packages** via `./build.sh package`: `.rpm` for Fedora 44 and `.deb` for Ubuntu 26.10 (x86_64 and aarch64), plus a `.tar.gz` of the same tree, each with a `.sha256`. They install to `/opt/ghostty-rtl` with a `ghostty-rtl` launcher, a **Ghostty RTL** desktop entry and icons, and run under their own GTK application ID (`--class=com.sahartich.ghostty-rtl`), so they don't conflict with the distro's `ghostty` package and both can run at once. Library dependencies come from the binary itself (rpm's automatic requires, `dpkg-shlibdeps`). Verified by installing into fresh Fedora 44 and Ubuntu 26.10 containers, including next to Ubuntu's own `ghostty`.
+- **Native Linux builds, no container needed:** `BUILD_MODE=native` (the default) compiles directly on a Fedora 44 or Ubuntu 26.10 host. `./build.sh deps` prints the exact `dnf`/`apt` command for the build dependencies, and `./build.sh deps --install` runs it. Containers are opt-in with `BUILD_MODE=container`, Docker by default or Podman via `CONTAINER_ENGINE=podman`, and work from macOS too (Docker Desktop, OrbStack or Colima).
+- **aarch64 Linux** builds and packages (`TARGET_ARCH`, defaults to the host CPU). Zig's version and checksums for both architectures now live in one file, `containers/install-zig.sh`.
+- **GitHub Releases from CI.** `.github/workflows/release.yml` builds and tests macOS, Fedora and Ubuntu (x86_64 and aarch64) on GitHub's runners and publishes a release when a `vX.Y.Z` tag is pushed. It checks that the tag matches `VERSION` and `CHANGELOG.md`. `.github/workflows/ci.yml` runs the patch audit, shellcheck and the test suites on all three platforms for every push and pull request. Every Action is pinned to a commit SHA, and Dependabot keeps the pins current.
+- `./build.sh check`: linkage, `--version` and `+validate-config` sanity checks for a build.
+- `scripts/audit-patches.sh`: the patch security check (invariant 4) as a script, used by CI.
+- `SECURITY.md`, `CONTRIBUTING.md`, issue forms for rendering bugs and build problems, and a pull request checklist.
 
 ### Changed
-- Builder image renamed from `ghostty-rtl-builder:f44` to `ghostty-rtl-builder:f44-<arch>`. Remove the old image with `podman rmi ghostty-rtl-builder:f44` if you no longer need it.
-- Project documentation suite: redesigned `README.md` with architecture diagram, patch-stack breakdown, and self-service audit command; added `CHANGELOG.md`, `AGENTS.md`, and MIT `LICENSE`.
+- README rewritten around installing releases, with per-platform instructions and a build-from-source reference.
+- Linux build output moved from `dist/` to `dist/<distro-id>-<arch>/` (e.g. `dist/fedora44-x86_64/bin/ghostty`).
+- Builder images are now per distro and architecture: `ghostty-rtl-builder:f44-<arch>` and `ghostty-rtl-builder:ubuntu26.10-<arch>`. The old `ghostty-rtl-builder:f44` image can be removed.
+- `Containerfile` moved to `containers/fedora-44.Containerfile`.
+- Release builds use `-Dcpu=baseline`, so binaries don't depend on the build machine's CPU features.
+- In containers, builds run as root (Ghostty's `os.passwd` test needs a real user), and rootful Docker on Linux hands output back to you with `chown`.
 
 ## [0.1.0] - 2026-12-14
 

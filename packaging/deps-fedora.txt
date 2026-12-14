@@ -1,0 +1,26 @@
+# Fedora 44 packages needed to build, test and package Ghostty RTL from a
+# git checkout. Single source of truth: containers/fedora-44.Containerfile
+# installs these, and `./build.sh deps` prints or installs them natively.
+# One package per line; '#' starts a comment. Zig is installed separately.
+blueprint-compiler
+fontconfig-devel
+freetype-devel
+gettext
+git
+gtk4-devel
+gtk4-layer-shell-devel
+harfbuzz-devel
+libX11-devel
+libadwaita-devel
+libpng-devel
+mesa-libEGL-devel
+ncurses
+oniguruma-devel
+pixman-devel
+pkgconf-pkg-config
+tar
+wayland-devel
+xz
+zlib-ng-compat-devel
+# ./build.sh package
+rpm-build

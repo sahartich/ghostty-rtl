@@ -1,0 +1,44 @@
+name: Build or install problem
+description: build.sh, a package, or the macOS app fails to build, install, or start
+labels: ["build"]
+body:
+  - type: dropdown
+    id: what
+    attributes:
+      label: What failed?
+      options:
+        - Installing a release download
+        - Starting the app
+        - ./build.sh (Linux build in a container)
+        - ./build.sh macos (native macOS build)
+        - CI workflow
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS, version and CPU
+      placeholder: e.g. macOS 26.2 (Apple Silicon), Fedora 44 x86_64, Ubuntu 26.04 arm64
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ghostty-rtl version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command you ran
+      render: bash
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Full output
+      description: The complete error output. For build.sh, include the `==> Engine:` line at the top.
+      render: text
+    validations:
+      required: true

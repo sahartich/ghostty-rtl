@@ -1,7 +1,10 @@
-# Builds Ghostty RTL for macOS (native, on GitHub's macOS runners) and Linux
-# (Fedora 44 container), runs the RTL test suites, and publishes a GitHub
-# Release when a v* tag is pushed. Manual runs (workflow_dispatch) build and
-# test only, and keep the results as workflow artifacts.
+# Builds every release download on GitHub's runners and publishes a GitHub
+# Release when a vX.Y.Z tag is pushed:
+#   macOS   Ghostty RTL.app (universal), native Xcode + Zig build
+#   Fedora  .rpm + .tar.gz, x86_64 and aarch64 (Fedora 44 container)
+#   Ubuntu  .deb + .tar.gz, amd64 and arm64 (Ubuntu container)
+# Manual runs (Actions -> build-and-release -> Run workflow) build and test
+# everything without publishing; the files are kept as workflow artifacts.
 name: build-and-release
 
 on:
@@ -13,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -22,23 +25,68 @@ env:
   ZIG_SHA256_AARCH64_MACOS: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
 
 jobs:
-  patch-audit:
+  audit:
+    name: Patch audit + version check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Patch security scan (AGENTS.md invariant 4)
+      - name: Patch audit
+        run: ./scripts/audit-patches.sh
+      - name: Tag matches VERSION and CHANGELOG
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          if grep -nE '^\+.*(http://|https://|@cImport|@embedFile|extern |asm |std\.c\.|std\.posix|std\.Io|std\.fs|std\.net|std\.http|std\.process|socket|connect|exec|spawn)' patches/*.patch; then
-            echo "::error::Risky API or URL added in patches/*.patch"
+          version="$(cat VERSION)"
+          if [[ "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} doesn't match VERSION (${version})"
             exit 1
           fi
-          if grep -n '^+++ b/build.zig.zon' patches/*.patch; then
-            echo "::error::Patches must not modify build.zig.zon"
+          if ! grep -q "^## \[${version}\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [${version}]' section"
             exit 1
           fi
 
+  linux:
+    name: ${{ matrix.distro }} ${{ matrix.arch }}
+    needs: audit
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [fedora, ubuntu]
+        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      BUILD_MODE: container
+      DISTRO: ${{ matrix.distro }}
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test (font, renderer, config)
+        run: ./build.sh test
+      - name: Test (hebrew)
+        run: ./build.sh test -Dtest-filter=hebrew --summary all
+      - name: Build
+        run: ./build.sh build
+      - name: Check binary
+        run: ./build.sh check
+      - name: Package
+        run: |
+          ./build.sh package
+          ls -l dist/packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.distro }}-${{ matrix.arch }}
+          path: dist/packages/*
+          if-no-files-found: error
+
   macos:
-    needs: patch-audit
+    name: macOS universal
+    needs: audit
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -68,81 +116,54 @@ jobs:
 
       - name: Package
         run: |
+          version="$(cat VERSION)"
+          zip="ghostty-rtl-${version}-macos-universal.zip"
           cd dist
-          ditto -c -k --keepParent "Ghostty RTL.app" ghostty-rtl-macos-universal.zip
-          shasum -a 256 ghostty-rtl-macos-universal.zip > ghostty-rtl-macos-universal.zip.sha256
-          cat ghostty-rtl-macos-universal.zip.sha256
+          ditto -c -k --keepParent "Ghostty RTL.app" "${zip}"
+          shasum -a 256 "${zip}" > "${zip}.sha256"
+          cat "${zip}.sha256"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos
-          path: dist/ghostty-rtl-macos-universal.zip*
-          if-no-files-found: error
-
-  linux:
-    needs: patch-audit
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Test (font, renderer, config)
-        run: ./build.sh test
-
-      - name: Test (hebrew)
-        run: ./build.sh test -Dtest-filter=hebrew --summary all
-
-      - name: Build
-        run: ./build.sh build
-
-      - name: Check binary
-        run: ./build.sh check
-
-      - name: Package
-        run: |
-          tar -C dist -czf ghostty-rtl-linux-x86_64-fedora44.tar.gz .
-          sha256sum ghostty-rtl-linux-x86_64-fedora44.tar.gz > ghostty-rtl-linux-x86_64-fedora44.tar.gz.sha256
-          cat ghostty-rtl-linux-x86_64-fedora44.tar.gz.sha256
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: linux
-          path: ghostty-rtl-linux-x86_64-fedora44.tar.gz*
+          name: macos-universal
+          path: dist/ghostty-rtl-*-macos-universal.zip*
           if-no-files-found: error
 
   release:
+    name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux]
+    needs: [linux, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: out
           merge-multiple: true
 
+      - name: Write release notes
+        run: |
+          version="$(cat VERSION)"
+          {
+            # This version's CHANGELOG section, without its heading.
+            awk -v v="${version}" '
+              $0 ~ "^## \\[" v "\\]" { found = 1; next }
+              found && /^## \[/ { exit }
+              found { print }
+            ' CHANGELOG.md
+            echo
+            sed "s/@VERSION@/${version}/g" .github/release-notes.md
+          } > notes.md
+          cat notes.md
+
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > notes.md <<'EOF'
-          ## Install
-
-          **macOS** (Apple Silicon and Intel): download `ghostty-rtl-macos-universal.zip`, unzip, and move `Ghostty RTL.app` to `/Applications`. It runs next to stock Ghostty and reads the same `~/.config/ghostty/config`.
-
-          The app is ad-hoc signed, not notarized. If you download it in a browser, macOS blocks the first launch; clear the quarantine flag once:
-
-          ```bash
-          xattr -dr com.apple.quarantine "/Applications/Ghostty RTL.app"
-          ```
-
-          Downloading with `gh release download` or `curl` doesn't set the flag.
-
-          **Linux** (Fedora 44, x86_64): `ghostty-rtl-linux-x86_64-fedora44.tar.gz` contains `bin/ghostty` and its resources.
-
-          Verify downloads with the matching `.sha256` file. Build logs for this release are in the Actions tab.
-          EOF
+          (cd out && sha256sum --check --strict -- *.sha256)
           gh release create "${GITHUB_REF_NAME}" out/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Ghostty RTL ${GITHUB_REF_NAME}" \

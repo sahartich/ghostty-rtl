@@ -1,0 +1,10 @@
+Package: ghostty-rtl
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: sahartich <sahartich@gmail.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: @DEPENDS@
+Section: x11
+Priority: optional
+Homepage: https://github.com/sahartich/ghostty-rtl
+Description: @SUMMARY@

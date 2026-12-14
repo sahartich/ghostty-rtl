@@ -1,0 +1,25 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ghostty RTL
+GenericName=Terminal
+Comment=Ghostty terminal with right-to-left (BiDi) text support
+TryExec=/usr/bin/ghostty-rtl
+Exec=/usr/bin/ghostty-rtl --gtk-single-instance=true
+Icon=com.sahartich.ghostty-rtl
+Categories=System;TerminalEmulator;
+Keywords=terminal;tty;pty;rtl;bidi;hebrew;arabic;
+StartupNotify=true
+StartupWMClass=com.sahartich.ghostty-rtl
+Terminal=false
+Actions=new-window;
+X-GNOME-UsesNotifications=true
+X-TerminalArgExec=-e
+X-TerminalArgTitle=--title=
+X-TerminalArgAppId=--class=
+X-TerminalArgDir=--working-directory=
+X-TerminalArgHold=--wait-after-command
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/ghostty-rtl --gtk-single-instance=true

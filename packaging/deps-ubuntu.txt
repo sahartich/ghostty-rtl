@@ -1,0 +1,32 @@
+# Ubuntu 26.10 packages needed to build, test and package Ghostty RTL from a
+# git checkout. Single source of truth: containers/ubuntu-26.10.Containerfile
+# installs these, and `./build.sh deps` prints or installs them natively.
+# One package per line; '#' starts a comment. Zig is installed separately.
+#
+# Follows Ghostty's Ubuntu list (https://ghostty.org/docs/install/build) plus
+# blueprint-compiler, which git checkouts need at 0.20.0 or newer
+# (HACKING.md). 26.10 is the first Ubuntu release with it; 26.04 LTS has 0.19.0.
+blueprint-compiler
+ca-certificates
+gettext
+git
+libadwaita-1-dev
+libegl-dev
+libfontconfig-dev
+libfreetype-dev
+libgtk-4-dev
+libgtk4-layer-shell-dev
+libharfbuzz-dev
+libonig-dev
+libpixman-1-dev
+libpng-dev
+libwayland-dev
+libx11-dev
+libxml2-utils
+ncurses-bin
+pkgconf
+tar
+xz-utils
+zlib1g-dev
+# ./build.sh package (dpkg-shlibdeps computes the .deb's Depends)
+dpkg-dev

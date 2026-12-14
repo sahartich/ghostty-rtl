@@ -1,0 +1,65 @@
+name: RTL rendering bug
+description: Hebrew, Arabic, Persian or mixed-direction text renders wrong
+labels: ["rendering"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A screenshot plus the exact text that triggers it makes these much faster to fix.
+        First check that stock Ghostty renders the same text differently. If both are wrong the same way and the text is left-to-right only, it's probably an upstream issue.
+  - type: textarea
+    id: text
+    attributes:
+      label: Text that renders wrong
+      description: Paste the exact text (not a screenshot of it), so it can be reproduced byte for byte.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected vs. what you see
+      description: Attach screenshots of ghostty-rtl, and if you can, the same text in another app (browser, text editor).
+    validations:
+      required: true
+  - type: dropdown
+    id: context
+    attributes:
+      label: Where does it happen?
+      options:
+        - Plain shell prompt / command output
+        - Full-screen TUI (Claude Code, vim, tmux, agy, …)
+        - Selection / copy-paste
+        - Cursor position while typing
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: tui
+    attributes:
+      label: Program and version (if a TUI)
+      placeholder: e.g. tmux 3.5a, Claude Code 2.x
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS (Ghostty RTL.app)
+        - Fedora
+        - Ubuntu
+        - Other Linux (self-built)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ghostty-rtl version
+      description: Release tag, or commit if self-built. `ghostty-rtl --version` / Ghostty RTL → About.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant config
+      description: Font family, font size, `bidi-direction`, and anything else you changed from defaults.
+      render: ini

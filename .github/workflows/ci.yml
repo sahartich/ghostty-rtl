@@ -1,0 +1,74 @@
+# Fast checks for every push to main and every pull request: patch audit,
+# shell lint, and the RTL test suites on Fedora, Ubuntu and macOS.
+# Release builds live in release.yml.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ZIG_VERSION: 0.17.1
+  # Official checksum from https://ziglang.org/download/index.json
+  ZIG_SHA256_AARCH64_MACOS: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+
+jobs:
+  audit:
+    name: Patch audit + shellcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Patch audit
+        run: ./scripts/audit-patches.sh
+      - name: Shellcheck
+        run: shellcheck build.sh scripts/*.sh containers/*.sh packaging/package.sh packaging/ghostty-rtl
+
+  linux:
+    name: Test (${{ matrix.distro }})
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [fedora, ubuntu]
+    env:
+      BUILD_MODE: container
+      DISTRO: ${{ matrix.distro }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test (font, renderer, config)
+        run: ./build.sh test
+      - name: Test (hebrew)
+        run: ./build.sh test -Dtest-filter=hebrew --summary all
+
+  macos:
+    name: Test (macOS)
+    needs: audit
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+      - name: Install Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+      - name: Install Zig (SHA256-verified)
+        run: |
+          tarball="zig-aarch64-macos-${ZIG_VERSION}.tar.xz"
+          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/${tarball}" -o "${RUNNER_TEMP}/${tarball}"
+          echo "${ZIG_SHA256_AARCH64_MACOS}  ${RUNNER_TEMP}/${tarball}" | shasum -a 256 -c -
+          tar -xJf "${RUNNER_TEMP}/${tarball}" -C "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/zig-aarch64-macos-${ZIG_VERSION}" >> "${GITHUB_PATH}"
+      - name: Test (hebrew, font, renderer, config)
+        run: ./build.sh macos-test
