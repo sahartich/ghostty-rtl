@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The inline `bash -c '...'` scripts are single-quoted on purpose: their
+# variables expand inside the container or subshell, not here.
+# shellcheck disable=SC2016
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
