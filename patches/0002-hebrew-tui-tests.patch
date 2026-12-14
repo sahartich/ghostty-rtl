@@ -1,0 +1,192 @@
+diff --git a/src/font/shaper/harfbuzz.zig b/src/font/shaper/harfbuzz.zig
+index 9e50ac2..eb14639 100644
+--- a/src/font/shaper/harfbuzz.zig
++++ b/src/font/shaper/harfbuzz.zig
+@@ -894,6 +894,187 @@ test "shape hebrew RTL" {
+     try testing.expectEqual(@as(usize, 1), count);
+ }
+ 
++test "shape hebrew sentence keeps trailing punctuation at visual left" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++
++    var testdata = try testShaperWithFont(alloc, .julia_mono);
++    defer testdata.deinit();
++
++    var t = try terminal.Terminal.init(testing.io, alloc, .{ .cols = 40, .rows = 3 });
++    defer t.deinit(alloc);
++
++    const text = "היי! על מה עובדים היום?";
++    const len = try std.unicode.utf8CountCodepoints(text);
++
++    var s = t.vtStream();
++    defer s.deinit();
++    s.nextSlice(text);
++
++    var state: terminal.RenderState = .empty;
++    defer state.deinit(alloc);
++    try state.update(alloc, &t);
++
++    var shaper = &testdata.shaper;
++    var it = shaper.runIterator(.{
++        .grid = testdata.grid,
++        .cells = state.row_data.get(0).cells.slice(),
++        .bidi_direction = .auto,
++    });
++
++    const run = (try it.next(alloc)).?;
++    try testing.expect(run.rtl);
++    try testing.expectEqual(@as(u16, @intCast(len)), run.cells);
++    try testing.expectEqual(@as(?font.shape.TextRun, null), try it.next(alloc));
++
++    // First Hebrew letter sits at rightmost visual column; trailing '?' sits at visual 0.
++    try testing.expectEqual(len - 1, try it.visualIndex(alloc, 0));
++    try testing.expectEqual(@as(usize, 0), try it.visualIndex(alloc, len - 1));
++    for (0..len) |logical| {
++        const vis = try it.visualIndex(alloc, logical);
++        try testing.expectEqual(logical, it.logicalIndex(vis));
++    }
++}
++
++test "shape hebrew mixed with english tokens preserves token direction" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++
++    var testdata = try testShaperWithFont(alloc, .julia_mono);
++    defer testdata.deinit();
++
++    var t = try terminal.Terminal.init(testing.io, alloc, .{ .cols = 60, .rows = 3 });
++    defer t.deinit(alloc);
++
++    const text = "בדקתי את ה-drift של כדור הארץ ב-state.";
++    const len = try std.unicode.utf8CountCodepoints(text);
++
++    var s = t.vtStream();
++    defer s.deinit();
++    s.nextSlice(text);
++
++    var state: terminal.RenderState = .empty;
++    defer state.deinit(alloc);
++    try state.update(alloc, &t);
++
++    var shaper = &testdata.shaper;
++    var it = shaper.runIterator(.{
++        .grid = testdata.grid,
++        .cells = state.row_data.get(0).cells.slice(),
++        .bidi_direction = .auto,
++    });
++
++    var saw_rtl = false;
++    var saw_ltr = false;
++    while (try it.next(alloc)) |run| {
++        if (run.rtl) saw_rtl = true else saw_ltr = true;
++        const cells = try shaper.shape(run);
++        var prev_x: u16 = 0;
++        for (cells) |cell| {
++            try testing.expect(cell.x < run.cells);
++            try testing.expect(cell.x >= prev_x);
++            prev_x = cell.x;
++        }
++    }
++    try testing.expect(saw_rtl);
++    try testing.expect(saw_ltr);
++
++    // "drift" (logical indices 11..16) must stay left-to-right visually.
++    const d_vis = try it.visualIndex(alloc, 11);
++    const t_vis = try it.visualIndex(alloc, 15);
++    try testing.expect(d_vis < t_vis);
++
++    // Every logical cell must round-trip cleanly for selection/cursor mapping.
++    for (0..len) |logical| {
++        const vis = try it.visualIndex(alloc, logical);
++        try testing.expectEqual(logical, it.logicalIndex(vis));
++    }
++}
++
++test "shape hebrew TUI pane keeps box borders pinned" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++
++    var testdata = try testShaperWithFont(alloc, .julia_mono);
++    defer testdata.deinit();
++
++    var t = try terminal.Terminal.init(testing.io, alloc, .{ .cols = 30, .rows = 3 });
++    defer t.deinit(alloc);
++
++    const text = "│ > שלום מה שלומך │";
++    const len = try std.unicode.utf8CountCodepoints(text);
++
++    var s = t.vtStream();
++    defer s.deinit();
++    s.nextSlice(text);
++
++    var state: terminal.RenderState = .empty;
++    defer state.deinit(alloc);
++    try state.update(alloc, &t);
++
++    var shaper = &testdata.shaper;
++    var it = shaper.runIterator(.{
++        .grid = testdata.grid,
++        .cells = state.row_data.get(0).cells.slice(),
++        .bidi_direction = .auto,
++    });
++
++    var saw_rtl = false;
++    while (try it.next(alloc)) |run| {
++        if (run.rtl) saw_rtl = true;
++        _ = try shaper.shape(run);
++    }
++    try testing.expect(saw_rtl);
++
++    // Both vertical box borders stay fixed at their logical columns.
++    try testing.expectEqual(@as(usize, 0), try it.visualIndex(alloc, 0));
++    try testing.expectEqual(len - 1, try it.visualIndex(alloc, len - 1));
++
++    // Inside the pane, "שלום" (starts at logical 4) sits visually right of "שלומך" (ends at logical 16).
++    try testing.expect((try it.visualIndex(alloc, 4)) > (try it.visualIndex(alloc, 16)));
++}
++
++test "shape hebrew parentheses and mid-word SGR style keep valid clusters" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++
++    var testdata = try testShaperWithFont(alloc, .julia_mono);
++    defer testdata.deinit();
++
++    var t = try terminal.Terminal.init(testing.io, alloc, .{ .cols = 40, .rows = 3 });
++    defer t.deinit(alloc);
++
++    var s = t.vtStream();
++    defer s.deinit();
++    s.nextSlice("יאללה? (או \x1b[7mשסתם\x1b[0m חי?)");
++
++    var state: terminal.RenderState = .empty;
++    defer state.deinit(alloc);
++    try state.update(alloc, &t);
++
++    var shaper = &testdata.shaper;
++    var it = shaper.runIterator(.{
++        .grid = testdata.grid,
++        .cells = state.row_data.get(0).cells.slice(),
++        .bidi_direction = .auto,
++    });
++
++    var run_count: usize = 0;
++    while (try it.next(alloc)) |run| {
++        run_count += 1;
++        try testing.expect(run.rtl);
++        const cells = try shaper.shape(run);
++        try testing.expect(cells.len > 0);
++        var prev_x: u16 = 0;
++        for (cells) |cell| {
++            try testing.expect(cell.x < run.cells);
++            try testing.expect(cell.x >= prev_x);
++            prev_x = cell.x;
++        }
++    }
++    try testing.expect(run_count >= 1);
++}
++
+ test "shape arabic keeps joining across style changes" {
+     const testing = std.testing;
+     const alloc = testing.allocator;
