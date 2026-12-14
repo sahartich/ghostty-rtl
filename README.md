@@ -123,11 +123,11 @@ A terminal is a high-value target, so every input is pinned and every output is 
 
 ## Tests
 
-CI runs Ghostty's font, renderer and config suites plus the Hebrew regression suite on Fedora, Ubuntu and macOS for every push. On Fedora 44:
+CI runs Ghostty's font, renderer and config suites plus the Hebrew regression suite on Fedora and Ubuntu (x86_64 and aarch64), and the Hebrew, Arabic, Bengali, Chakma, renderer and config suites on macOS, for every push. Results on Linux:
 
 | Suite | Result |
 | --- | --- |
-| `font` | 226 / 241 passed (15 skipped: platform-specific) |
+| `font` | 228 / 241 passed (13 skipped: macOS-only fonts and APIs) |
 | `renderer` | 116 / 116 passed |
 | `config` | 276 / 276 passed |
 | `hebrew` | 85 / 85 passed |

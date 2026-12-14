@@ -24,3 +24,9 @@ xz
 zlib-ng-compat-devel
 # ./build.sh package
 rpm-build
+# Test fonts: without them the Chakma, Javanese, Tai Tham and Tibetan
+# shaping tests silently skip (a skipped Chakma test once hid a regression).
+google-noto-sans-chakma-fonts
+google-noto-sans-javanese-fonts
+google-noto-sans-tai-tham-fonts
+google-noto-serif-tibetan-fonts

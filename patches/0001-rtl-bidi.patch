@@ -4793,7 +4793,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
              if (cell_offset.cluster != cluster) {
                  const is_after_glyph_from_current_or_next_clusters =
                      cluster <= run_offset.cluster;
-@@ -213,13 +242,62 @@ pub const Shaper = struct {
+@@ -213,13 +242,47 @@ pub const Shaper = struct {
                  // exceptions to this heuristic for detecting ligatures,
                  // but using the logging below seems to show it works
                  // well.)
@@ -4817,21 +4817,6 @@ index 8b7829c08c6..9e50ac2ab09 100644
 +                        if (cluster_i < self.cluster_anchor_x.items.len) {
 +                            self.cluster_anchor_x.items[cluster_i] = run_offset.x;
 +                        }
-+                    }
-+                } else if (!run.rtl and !is_combining_mark) {
-+                    // In LTR scripts, a cluster's first codepoint can be
-+                    // absent from the glyph stream (due to ligature
-+                    // composition). If this is the first glyph we see for
-+                    // that cluster, establish an anchor now.
-+                    const cluster_i: usize = @intCast(cluster);
-+                    if (cluster_i < self.cluster_anchor_x.items.len and
-+                        self.cluster_anchor_x.items[cluster_i] == anchor_sentinel)
-+                    {
-+                        cell_offset = .{
-+                            .cluster = cluster,
-+                            .x = run_offset.x,
-+                        };
-+                        self.cluster_anchor_x.items[cluster_i] = run_offset.x;
 +                    }
 +                } else if (run.rtl and is_combining_mark) {
 +                    const cluster_i: usize = @intCast(cluster);
@@ -4863,7 +4848,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
                  }
              }
  
-@@ -253,6 +331,16 @@ pub const Shaper = struct {
+@@ -253,6 +316,16 @@ pub const Shaper = struct {
          }
          //log.warn("----------------", .{});
  
@@ -4880,7 +4865,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
          return self.cell_buf.items;
      }
  
-@@ -272,9 +360,7 @@ pub const Shaper = struct {
+@@ -272,9 +345,7 @@ pub const Shaper = struct {
  
              self.shaper.codepoints.clearRetainingCapacity();
  
@@ -4891,7 +4876,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
              self.shaper.hb_buf.setDirection(.ltr);
          }
  
-@@ -294,6 +380,10 @@ pub const Shaper = struct {
+@@ -294,6 +365,10 @@ pub const Shaper = struct {
          pub fn finalize(self: RunIteratorHook) void {
              self.shaper.hb_buf.guessSegmentProperties();
          }
@@ -4902,7 +4887,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
      };
  
      fn debugPositions(
-@@ -719,11 +809,7 @@ test "shape monaspace ligs" {
+@@ -719,11 +794,7 @@ test "shape monaspace ligs" {
      }
  }
  
@@ -4915,7 +4900,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
      const testing = std.testing;
      const alloc = testing.allocator;
      const io = testing.io;
-@@ -750,20 +836,526 @@ test "shape arabic forced LTR" {
+@@ -750,20 +821,526 @@ test "shape arabic forced LTR" {
      var count: usize = 0;
      while (try it.next(alloc)) |run| {
          count += 1;
@@ -5445,7 +5430,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
  test "shape emoji width" {
      const testing = std.testing;
      const alloc = testing.allocator;
-@@ -1627,6 +2219,126 @@ test "shape Bengali ligatures with out of order vowels" {
+@@ -1627,6 +2204,126 @@ test "shape Bengali ligatures with out of order vowels" {
      try testing.expectEqual(@as(usize, 1), count);
  }
  
@@ -5572,7 +5557,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
  test "shape box glyphs" {
      const testing = std.testing;
      const alloc = testing.allocator;
-@@ -2187,6 +2899,7 @@ const TestShaper = struct {
+@@ -2187,6 +2884,7 @@ const TestShaper = struct {
  
  const TestFont = enum {
      inconsolata,
@@ -5580,7 +5565,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
      monaspace_neon,
      arabic,
  };
-@@ -2201,6 +2914,7 @@ fn testShaperWithFont(alloc: Allocator, font_req: TestFont) !TestShaper {
+@@ -2201,6 +2899,7 @@ fn testShaperWithFont(alloc: Allocator, font_req: TestFont) !TestShaper {
      const testEmojiText = font.embedded.emoji_text;
      const testFont = switch (font_req) {
          .inconsolata => font.embedded.inconsolata,

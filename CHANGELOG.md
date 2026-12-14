@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `scripts/audit-patches.sh`: the patch security check (invariant 4) as a script, used by CI.
 - `SECURITY.md`, `CONTRIBUTING.md`, issue forms for rendering bugs and build problems, and a pull request checklist.
 
+### Fixed
+- **Chakma (and similar LTR ligature) rendering regression** in `0001-rtl-bidi.patch`: an LTR-only re-anchoring branch moved some glyphs one cell right where stock Ghostty keeps them in place. Removed, so LTR shaping matches upstream again. It was hidden because Linux builders lacked the Chakma font and the test skipped; macOS CI caught it.
+- Builder images and `./build.sh deps` now include the Noto Chakma, Javanese, Tai Tham and Tibetan fonts, so those shaping tests run instead of skipping.
+
 ### Changed
 - README rewritten around installing releases, with per-platform instructions and a build-from-source reference.
 - Linux build output moved from `dist/` to `dist/<distro-id>-<arch>/` (e.g. `dist/fedora44-x86_64/bin/ghostty`).

@@ -30,3 +30,6 @@ xz-utils
 zlib1g-dev
 # ./build.sh package (dpkg-shlibdeps computes the .deb's Depends)
 dpkg-dev
+# Test fonts: without them the Chakma, Javanese, Tai Tham and Tibetan
+# shaping tests silently skip (a skipped Chakma test once hid a regression).
+fonts-noto-core

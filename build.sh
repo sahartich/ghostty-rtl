@@ -464,7 +464,10 @@ macos_test() {
     (cd "${WORK_DIR}/src" && zig build test "${MACOS_ZIG_ARGS[@]}" "$@")
   else
     local filter
-    for filter in hebrew font renderer config; do
+    # Not the whole `font` suite: upstream's "emoji modifier implies emoji
+    # presentation" test fails on stock Ghostty with coretext_harfbuzz too.
+    # Bengali needs Arial Unicode MS, so it only runs here, on macOS.
+    for filter in hebrew arabic Bengali Chakma renderer config; do
       (cd "${WORK_DIR}/src" && zig build test "${MACOS_ZIG_ARGS[@]}" -Dtest-filter="${filter}" --summary all)
     done
   fi
