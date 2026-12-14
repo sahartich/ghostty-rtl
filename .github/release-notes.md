@@ -21,7 +21,7 @@ sudo dnf install ./ghostty-rtl-@VERSION@-1.fc44.$(uname -m).rpm
 ### Ubuntu
 
 ```bash
-sudo apt install ./ghostty-rtl_@VERSION@-1~ubuntu*_$(dpkg --print-architecture).deb
+sudo apt install ./ghostty-rtl_@VERSION@-1.ubuntu*_$(dpkg --print-architecture).deb
 ```
 
 On Linux, run `ghostty-rtl` or open **Ghostty RTL** from your app launcher. It installs to `/opt/ghostty-rtl` and doesn't conflict with the distro's own `ghostty` package.

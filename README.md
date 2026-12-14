@@ -38,7 +38,7 @@ Grab the latest build from the **[Releases page](https://github.com/sahartich/gh
 | --- | --- | --- |
 | **macOS** 13+ (Apple Silicon & Intel) | `ghostty-rtl-<version>-macos-universal.zip` | Unzip, drag **Ghostty RTL.app** to Applications |
 | **Fedora 44** (x86_64, aarch64) | `ghostty-rtl-<version>-1.fc44.<arch>.rpm` | `sudo dnf install ./ghostty-rtl-*.rpm` |
-| **Ubuntu 26.10** (amd64, arm64) | `ghostty-rtl_<version>-1~ubuntu26.10_<arch>.deb` | `sudo apt install ./ghostty-rtl_*.deb` |
+| **Ubuntu 26.10** (amd64, arm64) | `ghostty-rtl_<version>-1.ubuntu26.10_<arch>.deb` | `sudo apt install ./ghostty-rtl_*.deb` |
 | Other Linux | `ghostty-rtl-<version>-<distro>-<arch>.tar.gz` | `sudo tar -xzf ghostty-rtl-*.tar.gz -C /` (needs GTK 4, libadwaita and gtk4-layer-shell at least as new as that distro's) |
 
 <details>

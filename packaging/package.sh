@@ -6,7 +6,7 @@
 # Output in $PKG_OUT (dist/packages), each with a .sha256 file:
 #   ghostty-rtl-<version>-<distro-id>-<arch>.tar.gz   (both distros)
 #   ghostty-rtl-<version>-1.fc44.<arch>.rpm           (Fedora 44)
-#   ghostty-rtl_<version>-1~ubuntu26.10_<debarch>.deb (Ubuntu 26.10)
+#   ghostty-rtl_<version>-1.ubuntu26.10_<debarch>.deb (Ubuntu 26.10; version 0.2.0-1~ubuntu26.10)
 #
 # Layout, chosen so it never collides with the distro's own ghostty package:
 #   /opt/ghostty-rtl/...                      everything zig build installs
@@ -113,7 +113,9 @@ case "${PKG_DISTRO}" in
     # Debian descriptions: continuation lines start with a space.
     printf '%s\n' "${description}" | sed 's/^/ /' >> "${pkgroot}/DEBIAN/control"
 
-    deb_file="ghostty-rtl_${deb_version}_${deb_arch}.deb"
+    # GitHub Releases rewrites "~" in asset names to ".", which would break the
+    # .sha256 files, so the file name uses "." (the package version keeps "~").
+    deb_file="ghostty-rtl_${deb_version/\~/.}_${deb_arch}.deb"
     dpkg-deb --root-owner-group --build "${pkgroot}" "${OUT}/${deb_file}"
     artifacts+=("${deb_file}")
     ;;

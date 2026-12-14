@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- `.deb` file names use `.` instead of `~` (e.g. `ghostty-rtl_0.2.0-1.ubuntu26.10_amd64.deb`): GitHub Releases rewrites `~`, which broke `sha256sum -c` for the 0.2.0 `.deb` downloads. The package version itself is unchanged (`0.2.0-1~ubuntu26.10`). The 0.2.0 release's `.sha256` files were corrected in place.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
