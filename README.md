@@ -1,40 +1,182 @@
+<div align="center">
+
 # ghostty-rtl
 
-Reproducible, audited Fedora 44 build of official [Ghostty](https://github.com/ghostty-org/ghostty) with UAX #9 BiDi / RTL support (`bidi-direction = auto | ltr`), built for Hebrew workflows in `agy` and Claude Code until upstream ships official BiDi in 2027.
+**Audited, reproducible RTL & BiDi build of [Ghostty](https://github.com/ghostty-org/ghostty) for Linux.**
 
-## Security & Provenance
+Proper Hebrew, Arabic, and Persian rendering — with automatic RTL right-alignment, logical copy-paste, and TUI pane isolation — without trusting a prebuilt third-party fork.
 
-- **Upstream source:** Clones official `https://github.com/ghostty-org/ghostty` pinned to commit `ef85c9cad60caa9b4a9f14fc06868b969e2d74d8` (`1.4.1-dev`).
-- **Compiler:** Official Zig `0.17.1` tarball verified by SHA256 inside `Containerfile`.
-- **Host isolation:** Builds inside an ephemeral `registry.fedoraproject.org/fedora:44` Podman container — zero build packages installed on the host.
-- **Patch audit:** `patches/0001-rtl-bidi.patch` is curated from Ghostty PR `#15386` with `pkg/itijah/src/test/*` and macOS `coretext.zig` stripped. Zero `build.zig.zon` edits and zero filesystem, network, process, syscall, or `@cImport` calls across all compiled files — pure in-memory Zig Unicode/shaping logic.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Upstream Ghostty](https://img.shields.io/badge/Ghostty-1.4.1--dev%20%40%20ef85c9c-7c3aed)](https://github.com/ghostty-org/ghostty/commit/ef85c9cad60caa9b4a9f14fc06868b969e2d74d8)
+[![Zig](https://img.shields.io/badge/Zig-0.17.1%20(SHA256--verified)-f7a41d)](https://ziglang.org/download/)
+[![Platform](https://img.shields.io/badge/Platform-Fedora%2044%20x86__64-51a2da)](Containerfile)
+[![Build](https://img.shields.io/badge/Build-Podman%20(rootless)-892ca0)](build.sh)
 
-## Usage
+</div>
+
+---
+
+## Why This Exists
+
+Stock Ghostty renders terminal cells strictly left-to-right ([ghostty#1442](https://github.com/ghostty-org/ghostty/issues/1442)), which reverses Hebrew, Arabic, and Persian text. In late November 2026, Ghostty's maintainers closed the long-running community RTL pull requests ([#11079](https://github.com/ghostty-org/ghostty/pull/11079), [#15386](https://github.com/ghostty-org/ghostty/pull/15386)) to design an in-house implementation in 2027.
+
+If you live in interactive terminal TUIs like **Claude Code** or **`agy`** and work in Hebrew/RTL languages, PTY wrappers (`bicon`, `dosu`) fight alt-screen protocols and invert your clipboard on copy — while blindly running a random GitHub fork of a terminal emulator (which sees every keystroke, password, and SSH session) is a supply-chain risk.
+
+**`ghostty-rtl` takes the cleanest middle path:**
+
+- **Patch repo, not a fork** — clones official `ghostty-org/ghostty` at a pinned commit SHA and applies small, inspectable diffs from `patches/`.
+- **Zero host pollution** — compiles inside an ephemeral `registry.fedoraproject.org/fedora:44` Podman container using an official, SHA256-verified Zig `0.17.1` tarball.
+- **100% plug-and-play config** — shares your existing `~/.config/ghostty/config`, themes, fonts, and keybinds side-by-side with your system `/usr/bin/ghostty`.
+- **Built for real TUIs** — preserves vertical box-drawing pane borders, mid-word SGR cursor/style highlights, logical copy-paste, and auto right-aligns RTL paragraphs with symmetric margins.
+
+> [!NOTE]
+> This is a **bridge build** meant to be retired as soon as upstream Ghostty ships official BiDi support. Your system `/usr/bin/ghostty` continues updating normally alongside it.
+
+---
+
+## What It Fixes
+
+| Scenario | Stock Ghostty | `ghostty-rtl` (`bidi-direction = auto`) |
+| --- | --- | --- |
+| Hebrew / Arabic / Persian sentences | Reversed left-to-right | Proper UAX #9 visual order & HarfBuzz RTL shaping |
+| Paragraph alignment | Always left-aligned | Auto right-aligns RTL rows (with symmetric indent); LTR rows stay left |
+| Trailing punctuation (`?`, `!`, `.`) & brackets `(...)` | Jumps to wrong edge / unmirrored | Anchored at visual end of RTL sentence, brackets mirrored |
+| Mixed Hebrew + English (`בדקתי את ה-drift...`) | Scrambled | Hebrew flows RTL, embedded English/code tokens stay LTR |
+| Interactive TUIs (`agy`, Claude Code, `tmux`, `vim`) | Broken RTL | Vertical box borders stay pinned; works in primary & alt-screen |
+| Typing cursor & copy-paste | Misaligned / reversed | Cursor tracks visual column (directly left of last RTL char); full-line copy stays logical |
+| Pure ASCII / LTR rows | Fast path | Fast-path skip (`needsBidi` pre-check before UAX #9 runs) |
+
+---
+
+## Architecture & Patch Stack
+
+```mermaid
+flowchart LR
+    A["Official ghostty-org/ghostty @ ef85c9cad"] --> B["0001-rtl-bidi.patch: UAX #9 + HarfBuzz RTL"]
+    B --> C["0002-rtl-auto-align.patch: RTL right-align"]
+    C --> D["0003-hebrew-tui-tests.patch: Hebrew TUI suite"]
+    D --> E["Podman Fedora 44 Builder: Zig 0.17.1"]
+    E --> F["dist/bin/ghostty: Native GTK4 / Wayland"]
+```
+
+| Patch | Scope | Summary |
+| --- | --- | --- |
+| [`patches/0001-rtl-bidi.patch`](patches/0001-rtl-bidi.patch) | Shaper, renderer, config, `pkg/itijah` | Audited Linux/HarfBuzz subset of Ghostty PR `#15386`: integrates pure-Zig MIT `itijah` UAX #9 resolver with Ghostty's `uucode` tables, HarfBuzz `.rtl` directional shaping, visual↔logical cell mapping in `renderer/generic.zig`, vertical box-border splitting, and `bidi-direction = auto \| ltr`. Unused `pkg/itijah/src/test/*` and macOS `coretext.zig` stripped. |
+| [`patches/0002-rtl-auto-align.patch`](patches/0002-rtl-auto-align.patch) | `src/font/shaper/run.zig` | Auto right-aligns RTL-base rows and bordered TUI panes across full segment width, mirrors leading indent into a matching right margin, skips shaping empty padding runs, and keeps the typing cursor directly left of the last RTL character. Leaves LTR-base rows and `bidi-direction = ltr` left-aligned. |
+| [`patches/0003-hebrew-tui-tests.patch`](patches/0003-hebrew-tui-tests.patch) | `src/font/shaper/harfbuzz.zig` | Linux/HarfBuzz regression tests for Hebrew sentences with trailing punctuation, mixed Hebrew/English tokens, pinned TUI box borders, parentheses + mid-word inverse SGR styling, symmetric right margins, cursor placement, and visual↔logical bijection. |
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Fedora 44 (`x86_64`)** with Ghostty's standard runtime libraries installed (already present if system Ghostty is installed)
+- **`podman`** and **`git`**
+
+### Build & Run
 
 ```bash
-# Build ReleaseFast binary to ./dist/bin/ghostty
+git clone git@github.com:sahartich/ghostty-rtl.git
+cd ghostty-rtl
+
+# Build ReleaseFast binary inside an ephemeral Fedora 44 container
 ./build.sh build
 
-# Run Linux/HarfBuzz font, renderer, and config test suites
-./build.sh test
-
-# Run only Hebrew regression tests
-./build.sh test -Dtest-filter=hebrew --summary all
-
-# Launch side-by-side (uses your existing Ghostty config/theme/fonts)
-./dist/bin/ghostty
+# Launch side-by-side (use --gtk-single-instance=false if stock Ghostty is open)
+./dist/bin/ghostty --gtk-single-instance=false
 ```
 
-## Config
+> [!TIP]
+> To launch it easily from anywhere without replacing `/usr/bin/ghostty`, add a tiny wrapper or alias in your dotfiles:
+> ```bash
+> alias ghostty-rtl='/path/to/ghostty-rtl/dist/bin/ghostty --gtk-single-instance=false'
+> ```
 
-Default is `bidi-direction = auto` (first strong character per line/pane sets direction, so Hebrew sentences keep trailing punctuation at visual left while English/code lines stay LTR). To force LTR paragraph base while still reordering RTL words:
+### Build Commands
+
+| Command | What it does |
+| --- | --- |
+| `./build.sh build` | Builds ReleaseFast Ghostty into `./dist/bin/ghostty` |
+| `./build.sh test` | Runs Linux/HarfBuzz `font`, `renderer`, and `config` Zig test suites |
+| `./build.sh test -Dtest-filter=hebrew --summary all` | Runs the Hebrew-specific HarfBuzz regression suite |
+| `./build.sh prepare` | Clones/resets pinned upstream Ghostty in `/tmp/ghostty-rtl-work/src` and applies all patches |
+| `./build.sh image` | Rebuilds the `ghostty-rtl-builder:f44` Podman image |
+| `./build.sh shell` | Drops into an interactive container shell with Zig `0.17.1` and patched source mounted |
+
+---
+
+## Configuration
+
+`ghostty-rtl` reads your existing `~/.config/ghostty/config` unchanged and introduces one optional setting:
 
 ```ini
-bidi-direction = ltr
+# Default: per-line / per-pane direction from the first strong character.
+# RTL rows right-align with proper punctuation; English/code rows stay LTR.
+bidi-direction = auto
+
+# Alternative: keep every line left-aligned with LTR base direction while
+# still reordering embedded RTL words (useful if paths/URLs dominate RTL lines).
+# bidi-direction = ltr
 ```
 
-## Known Limits
+Because `bidi-direction = auto` is the default, you do **not** need to add it to a shared Ghostty config — avoiding unknown-key warnings when launching stock `/usr/bin/ghostty`.
 
-- **Pinned build:** Does not auto-update via `dnf`; your system `/usr/bin/ghostty` continues updating normally alongside it.
-- **Partial RTL mouse selection:** Full-line copy-paste preserves logical order; partial drag-selection inside an RTL run selects by logical column (`Surface.zig` mouse hit-testing is not remapped).
-- **Cleanup:** Delete `./dist` and `/tmp/ghostty-rtl-work` (and optionally `podman rmi ghostty-rtl-builder:f44`).
+---
+
+## Security & Audit Verification
+
+Because a terminal handles sensitive input, every build artifact is traceable to official upstream sources:
+
+1. **Upstream source:** Cloned directly from `https://github.com/ghostty-org/ghostty.git` at pinned commit `ef85c9cad60caa9b4a9f14fc06868b969e2d74d8`.
+2. **Compiler:** Official Zig `0.17.1` tarball verified against SHA256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` in [`Containerfile`](Containerfile).
+3. **Zero external dependency changes:** `build.zig.zon` is untouched; no third-party URLs or build scripts are added.
+4. **Zero I/O or FFI in patches:** Every compiled line across `patches/*.patch` is pure in-memory Zig Unicode/shaping math. Verify yourself in one command:
+
+```bash
+grep -nE '^\+.*(http://|https://|@cImport|@embedFile|extern |asm |std\.c\.|std\.posix|std\.Io|std\.fs|std\.net|std\.http|std\.process|socket|connect|exec|spawn)' patches/*.patch \
+  && echo "UNEXPECTED MATCH" || echo "CLEAN: zero risky APIs across all patches"
+```
+
+---
+
+## Test Coverage
+
+Upstream PR `#15386` was only manually verified on macOS CoreText. Every patch in `ghostty-rtl` is verified on **Linux / HarfBuzz / FreeType / OpenGL** via `./build.sh test`:
+
+| Suite | Result |
+| --- | --- |
+| `zig build test -Dtest-filter=font` | **226 / 241 passed** (15 skipped — macOS/font-specific skips, 0 failed) |
+| `zig build test -Dtest-filter=renderer` | **116 / 116 passed** (0 failed) |
+| `zig build test -Dtest-filter=config` | **276 / 276 passed** (0 failed) |
+| `zig build test -Dtest-filter=hebrew` | **84 / 84 passed** (0 skipped, 0 failed) |
+| `zig fmt --check` (all patched files) | **Passed** |
+| Host linkage (`ldd dist/bin/ghostty`) & `+validate-config` | **Passed** |
+
+---
+
+## Known Limitations
+
+- **Partial mouse drag-selection inside RTL runs:** Full-line selection and copy-paste preserve logical order, but dragging across a *partial* substring of an RTL word selects by logical column (`Surface.zig` mouse hit-testing is not yet remapped).
+- **Per-row wrapped continuation lines:** Direction is resolved per row/pane segment. If a multi-line Hebrew paragraph wraps onto a second row whose first strong character is an English word, row 2 will align LTR.
+- **Pinned upstream version:** `dist/bin/ghostty` does not auto-update via `dnf`. Rebase patches onto a newer Ghostty commit in `build.sh` when needed, or retire it once upstream Ghostty ships native BiDi.
+- **Other Linux distros & macOS:** `Containerfile` targets Fedora 44 (`x86_64`). On Ubuntu/Arch/Debian, swap the `FROM` image and package install lines in `Containerfile` — the patches themselves are distro-agnostic. macOS CoreText changes were stripped from `0001-rtl-bidi.patch` to keep the Linux audit minimal.
+
+---
+
+## Uninstall / Cleanup
+
+```bash
+rm -rf dist /tmp/ghostty-rtl-work
+podman rmi ghostty-rtl-builder:f44   # optional
+```
+
+---
+
+## Credits & License
+
+- **[Ghostty](https://github.com/ghostty-org/ghostty)** (MIT) — Mitchell Hashimoto and the Ghostty contributors.
+- **[itijah](https://github.com/DiaaEddin/itijah)** (MIT) — Zig-native UAX #9 BiDi engine vendored under `pkg/itijah`.
+- **Ghostty RTL community contributors** — foundational BiDi shaper & renderer work in Ghostty [#1442](https://github.com/ghostty-org/ghostty/issues/1442), [#11079](https://github.com/ghostty-org/ghostty/pull/11079), and [#15386](https://github.com/ghostty-org/ghostty/pull/15386).
+
+Released under the [MIT License](LICENSE). See [`CHANGELOG.md`](CHANGELOG.md) for release history and [`AGENTS.md`](AGENTS.md) for contributor/agent conventions.
