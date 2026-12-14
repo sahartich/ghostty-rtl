@@ -14,7 +14,7 @@ Keep this repository **small, auditable, and declarative** — never vendor Ghos
 .
 ├── AGENTS.md                        # Agent/contributor workflow and invariants (this file)
 ├── CHANGELOG.md                     # Release and patch history (Keep a Changelog)
-├── Containerfile                    # Fedora 44 builder image with SHA256-verified Zig 0.17.1
+├── Containerfile                    # Fedora 44 builder image with SHA256-verified Zig 0.17.1 (x86_64 + aarch64)
 ├── LICENSE                          # MIT License
 ├── README.md                        # User-facing overview, build/run guide, security audit
 ├── build.sh                         # Entrypoint: prepare, test, build, image, shell
@@ -24,13 +24,13 @@ Keep this repository **small, auditable, and declarative** — never vendor Ghos
     └── 0003-hebrew-tui-tests.patch  # Linux/HarfBuzz Hebrew TUI regression tests
 ```
 
-Generated build artifacts live in `./dist/` (gitignored) and `/tmp/ghostty-rtl-work/` (ephemeral workspace + Zig global cache).
+Generated build artifacts live in `./dist/` (gitignored) and `$WORK_DIR` (ephemeral workspace + Zig global cache): `/tmp/ghostty-rtl-work/` on Linux, `~/Library/Caches/ghostty-rtl-work/` on macOS. On macOS the work dir must be under `$HOME`, because Colima and Podman machine VMs only share the home directory; `build.sh` refuses to run if the container sees an empty source mount.
 
 ## Hard Invariants (Never Violate)
 
 1. **Upstream provenance:** `UPSTREAM_REPO` in `build.sh` MUST point only to official `https://github.com/ghostty-org/ghostty.git` and pin an exact 40-char commit SHA (`UPSTREAM_COMMIT`).
-2. **Compiler verification:** Any Zig version bump in `Containerfile` MUST update `ZIG_SHA256` from official `https://ziglang.org/download/index.json` and fail the build on checksum mismatch.
-3. **Host isolation:** Never install build dependencies (`zig`, `gtk4-devel`, etc.) on the developer's host; all compilation and testing runs inside Podman.
+2. **Compiler verification:** Any Zig version bump in `Containerfile` MUST update both `ZIG_SHA256_X86_64` and `ZIG_SHA256_AARCH64` from official `https://ziglang.org/download/index.json` and fail the build on checksum mismatch.
+3. **Host isolation:** Never install build dependencies (`zig`, `gtk4-devel`, etc.) on the developer's host; all compilation and testing runs inside the builder container (Docker by default, Podman via `CONTAINER_ENGINE=podman`). `build.sh` must keep working with both engines on Linux and macOS hosts, under macOS's bash 3.2 (no empty-array expansion under `set -u`).
 4. **Patch security boundary:** Patches in `patches/*.patch` MUST NOT modify `build.zig.zon`, add external URLs, or introduce filesystem, network, process, syscall, `extern`, `asm`, or `@cImport` calls. Before committing any patch edit, run:
    ```bash
    grep -nE '^\+.*(http://|https://|@cImport|@embedFile|extern |asm |std\.c\.|std\.posix|std\.Io|std\.fs|std\.net|std\.http|std\.process|socket|connect|exec|spawn)' patches/*.patch
@@ -48,12 +48,14 @@ Generated build artifacts live in `./dist/` (gitignored) and `/tmp/ghostty-rtl-w
    ```bash
    ./build.sh prepare
    ```
-2. Edit files under `/tmp/ghostty-rtl-work/src/` (e.g. `src/font/shaper/run.zig`, `src/font/shaper/harfbuzz.zig`).
+2. Edit files under `$WORK_DIR/src/` (e.g. `src/font/shaper/run.zig`, `src/font/shaper/harfbuzz.zig`).
 3. Format modified Zig files inside the container:
    ```bash
-   podman run --rm -v /tmp/ghostty-rtl-work/src:/work/src:Z -w /work/src \
-     ghostty-rtl-builder:f44 zig fmt src/font/shaper/run.zig src/font/shaper/harfbuzz.zig
+   arch=$(uname -m | sed 's/arm64/aarch64/')   # match the image you built (TARGET_ARCH)
+   docker run --rm -v "$WORK_DIR/src:/work/src" -w /work/src \
+     "ghostty-rtl-builder:f44-${arch}" zig fmt src/font/shaper/run.zig src/font/shaper/harfbuzz.zig
    ```
+   With Podman, use `podman run` and add `:Z` to the volume on SELinux hosts. Don't use `./build.sh shell` for this: it re-runs `prepare`, which resets the work tree and discards unexported edits.
 4. Export clean, minimal unified diffs back into `patches/000N-<topic>.patch` (relative to the preceding patches, with standard `a/` and `b/` prefixes).
 5. Verify clean re-application from scratch, formatting, security scan, and full tests:
    ```bash
@@ -61,12 +63,11 @@ Generated build artifacts live in `./dist/` (gitignored) and `/tmp/ghostty-rtl-w
    ./build.sh test -Dtest-filter=hebrew --summary all
    ./build.sh build
    ```
-6. Verify host binary sanity before finishing:
+6. Verify binary sanity before finishing (runs inside the builder, so it also works on macOS):
    ```bash
-   ldd ./dist/bin/ghostty | grep 'not found' && exit 1 || true
-   ./dist/bin/ghostty --version
-   ./dist/bin/ghostty +validate-config
+   ./build.sh check
    ```
+   On a Fedora host, also run `./dist/bin/ghostty --version` directly to confirm host linkage.
 
 ### Bumping Upstream Ghostty Commit
 

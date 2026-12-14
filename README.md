@@ -9,8 +9,8 @@ Proper Hebrew, Arabic, and Persian rendering — with automatic RTL right-alignm
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Upstream Ghostty](https://img.shields.io/badge/Ghostty-1.4.1--dev%20%40%20ef85c9c-7c3aed)](https://github.com/ghostty-org/ghostty/commit/ef85c9cad60caa9b4a9f14fc06868b969e2d74d8)
 [![Zig](https://img.shields.io/badge/Zig-0.17.1%20(SHA256--verified)-f7a41d)](https://ziglang.org/download/)
-[![Platform](https://img.shields.io/badge/Platform-Fedora%2044%20x86__64-51a2da)](Containerfile)
-[![Build](https://img.shields.io/badge/Build-Podman%20(rootless)-892ca0)](build.sh)
+[![Platform](https://img.shields.io/badge/Platform-Fedora%2044%20x86__64%20%7C%20aarch64-51a2da)](Containerfile)
+[![Build](https://img.shields.io/badge/Build-Docker%20%7C%20Podman%20on%20Linux%20%26%20macOS-2496ed)](build.sh)
 
 </div>
 
@@ -25,7 +25,7 @@ If you live in interactive terminal TUIs like **Claude Code** or **`agy`** and w
 **`ghostty-rtl` takes the cleanest middle path:**
 
 - **Patch repo, not a fork** — clones official `ghostty-org/ghostty` at a pinned commit SHA and applies small, inspectable diffs from `patches/`.
-- **Zero host pollution** — compiles inside an ephemeral `registry.fedoraproject.org/fedora:44` Podman container using an official, SHA256-verified Zig `0.17.1` tarball.
+- **Zero host pollution** — compiles inside an ephemeral `registry.fedoraproject.org/fedora:44` container (Docker by default, Podman opt-in) using an official, SHA256-verified Zig `0.17.1` tarball. Works from a Linux or macOS build host.
 - **100% plug-and-play config** — shares your existing `~/.config/ghostty/config`, themes, fonts, and keybinds side-by-side with your system `/usr/bin/ghostty`.
 - **Built for real TUIs** — preserves vertical box-drawing pane borders, mid-word SGR cursor/style highlights, logical copy-paste, and auto right-aligns RTL paragraphs with symmetric margins.
 
@@ -55,7 +55,7 @@ flowchart LR
     A["Official ghostty-org/ghostty @ ef85c9cad"] --> B["0001-rtl-bidi.patch: UAX #9 + HarfBuzz RTL"]
     B --> C["0002-rtl-auto-align.patch: RTL right-align"]
     C --> D["0003-hebrew-tui-tests.patch: Hebrew TUI suite"]
-    D --> E["Podman Fedora 44 Builder: Zig 0.17.1"]
+    D --> E["Docker / Podman Fedora 44 Builder: Zig 0.17.1"]
     E --> F["dist/bin/ghostty: Native GTK4 / Wayland"]
 ```
 
@@ -71,8 +71,8 @@ flowchart LR
 
 ### Prerequisites
 
-- **Fedora 44 (`x86_64`)** with Ghostty's standard runtime libraries installed (already present if system Ghostty is installed)
-- **`podman`** and **`git`**
+- **Build host:** Linux or macOS (Apple Silicon or Intel) with **`git`** and **Docker** (Docker Engine, Docker Desktop, or OrbStack). Podman works too, opt-in via `CONTAINER_ENGINE=podman`.
+- **Run host:** **Fedora 44** (`x86_64` or `aarch64`) with Ghostty's standard runtime libraries installed (already present if system Ghostty is installed). The output is a Linux GTK binary, so it does not run on macOS.
 
 ### Build & Run
 
@@ -80,8 +80,11 @@ flowchart LR
 git clone git@github.com:sahartich/ghostty-rtl.git
 cd ghostty-rtl
 
-# Build ReleaseFast binary inside an ephemeral Fedora 44 container
+# Build ReleaseFast binary inside an ephemeral Fedora 44 container (Docker)
 ./build.sh build
+
+# Same, with Podman instead
+CONTAINER_ENGINE=podman ./build.sh build
 
 # Launch side-by-side (use --gtk-single-instance=false if stock Ghostty is open)
 ./dist/bin/ghostty --gtk-single-instance=false
@@ -100,9 +103,27 @@ cd ghostty-rtl
 | `./build.sh build` | Builds ReleaseFast Ghostty into `./dist/bin/ghostty` |
 | `./build.sh test` | Runs Linux/HarfBuzz `font`, `renderer`, and `config` Zig test suites |
 | `./build.sh test -Dtest-filter=hebrew --summary all` | Runs the Hebrew-specific HarfBuzz regression suite |
-| `./build.sh prepare` | Clones/resets pinned upstream Ghostty in `/tmp/ghostty-rtl-work/src` and applies all patches |
-| `./build.sh image` | Rebuilds the `ghostty-rtl-builder:f44` Podman image |
+| `./build.sh prepare` | Clones/resets pinned upstream Ghostty in `$WORK_DIR/src` and applies all patches |
+| `./build.sh check` | Checks `dist/bin/ghostty` inside the builder: `ldd` linkage, `--version`, `+validate-config` |
+| `./build.sh image` | Rebuilds the `ghostty-rtl-builder:f44-<arch>` builder image |
 | `./build.sh shell` | Drops into an interactive container shell with Zig `0.17.1` and patched source mounted |
+
+| Environment variable | Default | Effect |
+| --- | --- | --- |
+| `CONTAINER_ENGINE` | `docker` | `docker` or `podman` |
+| `TARGET_ARCH` | host CPU (`uname -m`) | `x86_64` or `aarch64`: Linux architecture of the builder image and the output binary |
+| `WORK_DIR` | `/tmp/ghostty-rtl-work` (Linux), `~/Library/Caches/ghostty-rtl-work` (macOS) | Where the patched upstream checkout and Zig cache live. On macOS it must be a folder the container VM shares (anything under your home directory works) |
+
+### Building on macOS
+
+Install a Docker engine and start it, then use the same commands. Any of these works: Docker Desktop, OrbStack, or Colima (`brew install colima docker && colima start --vm-type vz --vz-rosetta`). The work tree lives in `~/Library/Caches/ghostty-rtl-work`, because Colima only shares your home directory with its VM. On Apple Silicon the default is a native `aarch64` build, which is the quick way to run the test suite while working on patches. To produce a binary for an `x86_64` Fedora machine, build under emulation (slower). This needs BuildKit (`docker buildx`): Docker Desktop and OrbStack include it, with Colima run `brew install docker-buildx`. Building on the Fedora machine itself is simpler and faster:
+
+```bash
+TARGET_ARCH=x86_64 ./build.sh build
+TARGET_ARCH=x86_64 ./build.sh check
+```
+
+Copy `dist/` to the Fedora machine to run it. The output is always a Linux GTK binary; this does not produce an RTL-enabled macOS `Ghostty.app`. Each architecture gets its own builder image; `dist/` holds whichever architecture you built last.
 
 ---
 
@@ -129,7 +150,7 @@ Because `bidi-direction = auto` is the default, you do **not** need to add it to
 Because a terminal handles sensitive input, every build artifact is traceable to official upstream sources:
 
 1. **Upstream source:** Cloned directly from `https://github.com/ghostty-org/ghostty.git` at pinned commit `ef85c9cad60caa9b4a9f14fc06868b969e2d74d8`.
-2. **Compiler:** Official Zig `0.17.1` tarball verified against SHA256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` in [`Containerfile`](Containerfile).
+2. **Compiler:** Official Zig `0.17.1` tarball verified in [`Containerfile`](Containerfile) against SHA256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a` (`x86_64`) or `a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795` (`aarch64`).
 3. **Zero external dependency changes:** `build.zig.zon` is untouched; no third-party URLs or build scripts are added.
 4. **Zero I/O or FFI in patches:** Every compiled line across `patches/*.patch` is pure in-memory Zig Unicode/shaping math. Verify yourself in one command:
 
@@ -160,15 +181,16 @@ Upstream PR `#15386` was only manually verified on macOS CoreText. Every patch i
 - **Partial mouse drag-selection inside RTL runs:** Full-line selection and copy-paste preserve logical order, but dragging across a *partial* substring of an RTL word selects by logical column (`Surface.zig` mouse hit-testing is not yet remapped).
 - **Per-row wrapped continuation lines:** Direction is resolved per row/pane segment. If a multi-line Hebrew paragraph wraps onto a second row whose first strong character is an English word, row 2 will align LTR.
 - **Pinned upstream version:** `dist/bin/ghostty` does not auto-update via `dnf`. Rebase patches onto a newer Ghostty commit in `build.sh` when needed, or retire it once upstream Ghostty ships native BiDi.
-- **Other Linux distros & macOS:** `Containerfile` targets Fedora 44 (`x86_64`). On Ubuntu/Arch/Debian, swap the `FROM` image and package install lines in `Containerfile` — the patches themselves are distro-agnostic. macOS CoreText changes were stripped from `0001-rtl-bidi.patch` to keep the Linux audit minimal.
+- **Other Linux distros:** `Containerfile` targets Fedora 44 (`x86_64` / `aarch64`). On Ubuntu/Arch/Debian, swap the `FROM` image and package install lines in `Containerfile`; the patches themselves are distro-agnostic.
+- **No native macOS app:** macOS can *build* the Linux binary via Docker, but there is no RTL-enabled macOS `Ghostty.app`. The macOS CoreText shaper changes were stripped from `0001-rtl-bidi.patch` to keep the Linux audit minimal, and a native app build needs Xcode on the host.
 
 ---
 
 ## Uninstall / Cleanup
 
 ```bash
-rm -rf dist /tmp/ghostty-rtl-work
-podman rmi ghostty-rtl-builder:f44   # optional
+rm -rf dist /tmp/ghostty-rtl-work ~/Library/Caches/ghostty-rtl-work
+docker rmi ghostty-rtl-builder:f44-x86_64 ghostty-rtl-builder:f44-aarch64   # optional (or: podman rmi ...)
 ```
 
 ---

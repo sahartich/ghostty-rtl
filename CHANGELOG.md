@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Docker support, and building from macOS:** `build.sh` now uses Docker by default, with Podman opt-in via `CONTAINER_ENGINE=podman`. The work tree is checked out and patched on the host with git, and compilation runs in Docker Desktop/OrbStack on macOS, Docker Engine on Linux, or Podman. The build runs as root in the container (Ghostty's `os.passwd` test needs a real `/etc/passwd` user). On Linux, Docker hands `dist/` and the work dir back to you with `chown` after each run; rootless Podman and macOS file sharing already write files as you. SELinux `:Z` relabeling is applied only on Linux hosts. On macOS the work dir defaults to `~/Library/Caches/ghostty-rtl-work`, since Colima and Podman machine only share the home directory, and `build.sh` stops with a clear error if the container sees an empty source mount.
+- **`aarch64` builds:** new `TARGET_ARCH` (defaults to the host CPU) selects `linux/amd64` or `linux/arm64`. `Containerfile` now verifies the official Zig `0.17.1` `aarch64-linux` tarball (SHA256 `a1546d56…7795`) alongside `x86_64`, so Apple Silicon Macs build natively. Building for another architecture on Docker needs BuildKit (`docker buildx`); without it, `build.sh` stops with a clear message, because the legacy builder silently builds for the engine's own architecture.
+- `./build.sh check`: runs the `ldd` / `--version` / `+validate-config` sanity checks inside the builder, so they also work from macOS.
+
+### Changed
+- Builder image renamed from `ghostty-rtl-builder:f44` to `ghostty-rtl-builder:f44-<arch>`. Remove the old image with `podman rmi ghostty-rtl-builder:f44` if you no longer need it.
 - Project documentation suite: redesigned `README.md` with architecture diagram, patch-stack breakdown, and self-service audit command; added `CHANGELOG.md`, `AGENTS.md`, and MIT `LICENSE`.
 
 ## [0.1.0] - 2026-12-14

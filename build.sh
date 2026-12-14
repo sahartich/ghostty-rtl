@@ -4,13 +4,99 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UPSTREAM_REPO="https://github.com/ghostty-org/ghostty.git"
 UPSTREAM_COMMIT="ef85c9cad60caa9b4a9f14fc06868b969e2d74d8"
-IMAGE_NAME="ghostty-rtl-builder:f44"
-WORK_DIR="${WORK_DIR:-/tmp/ghostty-rtl-work}"
+# On macOS the engine runs in a VM that only sees shared host folders. Colima
+# and Podman machine share just your home directory by default, so keep the
+# work tree there instead of /tmp.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  WORK_DIR="${WORK_DIR:-${HOME}/Library/Caches/ghostty-rtl-work}"
+else
+  WORK_DIR="${WORK_DIR:-/tmp/ghostty-rtl-work}"
+fi
 DIST_DIR="${REPO_DIR}/dist"
 
+# Container engine: Docker by default, Podman opt-in (CONTAINER_ENGINE=podman).
+ENGINE="${CONTAINER_ENGINE:-docker}"
+case "${ENGINE}" in
+  docker | podman) ;;
+  *)
+    echo "error: CONTAINER_ENGINE must be 'docker' or 'podman' (got '${ENGINE}')" >&2
+    exit 1
+    ;;
+esac
+
+# Linux architecture of the produced binary. Defaults to the host CPU so Apple
+# Silicon Macs build natively; set TARGET_ARCH=x86_64 to build for x86_64 Linux
+# (runs emulated on arm64 hosts).
+host_arch="$(uname -m)"
+TARGET_ARCH="${TARGET_ARCH:-${host_arch}}"
+case "${TARGET_ARCH}" in
+  x86_64 | amd64) TARGET_ARCH="x86_64" PLATFORM="linux/amd64" ;;
+  aarch64 | arm64) TARGET_ARCH="aarch64" PLATFORM="linux/arm64" ;;
+  *)
+    echo "error: unsupported TARGET_ARCH '${TARGET_ARCH}' (use x86_64 or aarch64)" >&2
+    exit 1
+    ;;
+esac
+
+IMAGE_NAME="ghostty-rtl-builder:f44-${TARGET_ARCH}"
+
+# SELinux relabeling only applies on Linux hosts; Docker Desktop and Podman
+# machine on macOS mount host folders without it.
+VOL_OPT=""
+[[ "$(uname -s)" == "Linux" ]] && VOL_OPT=":Z"
+
+# The build runs as root in the container: Ghostty's tests look up the current
+# user in /etc/passwd (os.passwd), which fails for an arbitrary --user UID.
+# Rootless Podman maps container root to you, and on macOS the VM's file
+# sharing writes files as you too. Rootful Docker on Linux would leave
+# root-owned files, so hand them back with chown after each run.
+RUN_USER_ARGS=()
+if [[ "${ENGINE}" == "docker" && "$(uname -s)" == "Linux" ]]; then
+  RUN_USER_ARGS=(-e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)")
+fi
+
+require_engine() {
+  if ! command -v "${ENGINE}" >/dev/null 2>&1; then
+    echo "error: '${ENGINE}' not found. Install it, or set CONTAINER_ENGINE=docker|podman." >&2
+    exit 1
+  fi
+  if ! "${ENGINE}" info >/dev/null 2>&1; then
+    echo "error: '${ENGINE}' is installed but not running (start Docker Desktop / OrbStack / 'podman machine start')." >&2
+    exit 1
+  fi
+}
+
+build_image() {
+  require_engine
+  # Docker's legacy (non-BuildKit) builder ignores --platform for the base
+  # image and always builds for the engine's own architecture. Fail early with
+  # a clear message instead of the Containerfile's arch-mismatch check.
+  if [[ "${ENGINE}" == "docker" ]] && ! docker buildx version >/dev/null 2>&1; then
+    local engine_arch
+    engine_arch="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
+    case "${engine_arch}" in
+      x86_64 | amd64) engine_arch="x86_64" ;;
+      aarch64 | arm64) engine_arch="aarch64" ;;
+    esac
+    if [[ -n "${engine_arch}" && "${engine_arch}" != "${TARGET_ARCH}" ]]; then
+      echo "error: building a ${TARGET_ARCH} image on a ${engine_arch} Docker engine needs BuildKit (docker buildx)." >&2
+      echo "       Docker Desktop and OrbStack include it; with Colima: brew install docker-buildx" >&2
+      echo "       Or build on a ${TARGET_ARCH} machine, or drop TARGET_ARCH to build for ${engine_arch}." >&2
+      exit 1
+    fi
+  fi
+  "${ENGINE}" build \
+    --platform "${PLATFORM}" \
+    --build-arg "ZIG_ARCH=${TARGET_ARCH}" \
+    -t "${IMAGE_NAME}" \
+    -f "${REPO_DIR}/Containerfile" \
+    "${REPO_DIR}"
+}
+
 ensure_image() {
-  if ! podman image exists "${IMAGE_NAME}"; then
-    podman build -t "${IMAGE_NAME}" -f "${REPO_DIR}/Containerfile" "${REPO_DIR}"
+  require_engine
+  if ! "${ENGINE}" image inspect "${IMAGE_NAME}" >/dev/null 2>&1; then
+    build_image
   fi
 }
 
@@ -35,22 +121,42 @@ prepare_src() {
 }
 
 run_in_container() {
-  podman run --rm \
-    -v "${WORK_DIR}/src:/work/src:Z" \
-    -v "${WORK_DIR}/zig-global-cache:/work/zig-cache:Z" \
-    -v "${DIST_DIR}:/work/dist:Z" \
+  local tty_args=()
+  [[ -t 0 && -t 1 ]] && tty_args=(-it)
+  "${ENGINE}" run --rm ${tty_args[@]+"${tty_args[@]}"} \
+    --platform "${PLATFORM}" \
+    ${RUN_USER_ARGS[@]+"${RUN_USER_ARGS[@]}"} \
+    -v "${WORK_DIR}/src:/work/src${VOL_OPT}" \
+    -v "${WORK_DIR}/zig-global-cache:/work/zig-cache${VOL_OPT}" \
+    -v "${DIST_DIR}:/work/dist${VOL_OPT}" \
     -e ZIG_GLOBAL_CACHE_DIR=/work/zig-cache \
     -w /work/src \
     "${IMAGE_NAME}" \
-    "$@"
+    bash -c '
+      if [ ! -f /work/src/build.zig ]; then
+        echo "error: ${1} is empty inside the container: the container VM does not share that host folder." >&2
+        echo "       Set WORK_DIR to a folder under your home directory, or share it in your Docker/Colima/Podman settings." >&2
+        exit 1
+      fi
+      shift
+      if [ -z "${HOST_UID:-}" ]; then
+        exec "$@"
+      fi
+      status=0
+      "$@" || status=$?
+      chown -R "${HOST_UID}:${HOST_GID}" /work/src /work/zig-cache /work/dist
+      exit "${status}"
+    ' guard "${WORK_DIR}/src" "$@"
 }
 
 cmd="${1:-build}"
 shift || true
 
+echo "==> Engine: ${ENGINE} | Target: linux/${TARGET_ARCH} | Image: ${IMAGE_NAME}"
+
 case "${cmd}" in
   image)
-    podman build -t "${IMAGE_NAME}" -f "${REPO_DIR}/Containerfile" "${REPO_DIR}"
+    build_image
     ;;
   prepare)
     prepare_src
@@ -73,7 +179,16 @@ case "${cmd}" in
     ensure_image
     prepare_src
     run_in_container zig build -Doptimize=ReleaseFast --prefix /work/dist "$@"
-    echo "==> Built: ${DIST_DIR}/bin/ghostty"
+    echo "==> Built: ${DIST_DIR}/bin/ghostty (Linux ${TARGET_ARCH})"
+    ;;
+  check)
+    ensure_image
+    run_in_container bash -lc '
+      set -euo pipefail
+      ldd /work/dist/bin/ghostty | grep "not found" && exit 1 || true
+      /work/dist/bin/ghostty --version
+      /work/dist/bin/ghostty +validate-config
+    '
     ;;
   shell)
     ensure_image
@@ -81,7 +196,7 @@ case "${cmd}" in
     run_in_container bash
     ;;
   *)
-    echo "Usage: $0 {image|prepare|test|build|shell} [extra zig args...]" >&2
+    echo "Usage: [CONTAINER_ENGINE=docker|podman] [TARGET_ARCH=x86_64|aarch64] $0 {image|prepare|test|build|check|shell} [extra zig args...]" >&2
     exit 1
     ;;
 esac
