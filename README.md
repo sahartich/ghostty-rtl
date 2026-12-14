@@ -127,7 +127,7 @@ CI runs Ghostty's font, renderer and config suites plus the Hebrew regression su
 
 | Suite | Result |
 | --- | --- |
-| `font` | 228 / 241 passed (13 skipped: macOS-only fonts and APIs) |
+| `font` | 228 / 240 passed (12 skipped: macOS-only fonts and APIs) |
 | `renderer` | 116 / 116 passed |
 | `config` | 276 / 276 passed |
 | `hebrew` | 85 / 85 passed |

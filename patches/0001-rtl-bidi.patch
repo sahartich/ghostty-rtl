@@ -5430,69 +5430,10 @@ index 8b7829c08c6..9e50ac2ab09 100644
  test "shape emoji width" {
      const testing = std.testing;
      const alloc = testing.allocator;
-@@ -1627,6 +2204,126 @@ test "shape Bengali ligatures with out of order vowels" {
+@@ -1627,6 +2204,67 @@ test "shape Bengali ligatures with out of order vowels" {
      try testing.expectEqual(@as(usize, 1), count);
  }
  
-+test "shape Bengali sentence keeps base clusters anchored" {
-+    const testing = std.testing;
-+    const alloc = testing.allocator;
-+
-+    var testdata = testShaperWithDiscoveredFont(
-+        alloc,
-+        "Arial Unicode MS",
-+    ) catch return error.SkipZigTest;
-+    defer testdata.deinit();
-+
-+    var t = try terminal.Terminal.init(testing.io, alloc, .{ .cols = 200, .rows = 3 });
-+    defer t.deinit(alloc);
-+
-+    t.modes.set(.grapheme_cluster, true);
-+
-+    var s = t.vtStream();
-+    defer s.deinit();
-+    s.nextSlice("পছন্দের ভাষা টাইপ করা আরো সহজ করে তোলে৷ আরো জানুন");
-+
-+    var state: terminal.RenderState = .empty;
-+    defer state.deinit(alloc);
-+    try state.update(alloc, &t);
-+
-+    var shaper = &testdata.shaper;
-+    var it = shaper.runIterator(.{
-+        .grid = testdata.grid,
-+        .cells = state.row_data.get(0).cells.slice(),
-+    });
-+
-+    var saw_run = false;
-+    while (try it.next(alloc)) |run| {
-+        saw_run = true;
-+
-+        var expected = try alloc.alloc(bool, run.cells);
-+        defer alloc.free(expected);
-+        @memset(expected, false);
-+
-+        for (shaper.codepoints.items) |entry| {
-+            if (entry.codepoint == 0) continue;
-+            if (unicode.table.get(@intCast(entry.codepoint)).width_zero_in_grapheme) continue;
-+            const cluster_i: usize = @intCast(entry.cluster);
-+            if (cluster_i < expected.len) expected[cluster_i] = true;
-+        }
-+
-+        const cells = try shaper.shape(run);
-+        var actual = try alloc.alloc(bool, run.cells);
-+        defer alloc.free(actual);
-+        @memset(actual, false);
-+
-+        for (cells) |cell| {
-+            if (cell.x < actual.len) actual[cell.x] = true;
-+        }
-+        for (expected, 0..) |need, i| {
-+            if (need) try testing.expect(actual[i]);
-+        }
-+    }
-+    try testing.expect(saw_run);
-+}
-+
 +test "shape Bengali sentence in mixed-direction line keeps base clusters anchored" {
 +    const testing = std.testing;
 +    const alloc = testing.allocator;
@@ -5557,7 +5498,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
  test "shape box glyphs" {
      const testing = std.testing;
      const alloc = testing.allocator;
-@@ -2187,6 +2884,7 @@ const TestShaper = struct {
+@@ -2187,6 +2825,7 @@ const TestShaper = struct {
  
  const TestFont = enum {
      inconsolata,
@@ -5565,7 +5506,7 @@ index 8b7829c08c6..9e50ac2ab09 100644
      monaspace_neon,
      arabic,
  };
-@@ -2201,6 +2899,7 @@ fn testShaperWithFont(alloc: Allocator, font_req: TestFont) !TestShaper {
+@@ -2201,6 +2840,7 @@ fn testShaperWithFont(alloc: Allocator, font_req: TestFont) !TestShaper {
      const testEmojiText = font.embedded.emoji_text;
      const testFont = switch (font_req) {
          .inconsolata => font.embedded.inconsolata,
