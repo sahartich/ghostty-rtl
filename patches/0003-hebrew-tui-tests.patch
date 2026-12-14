@@ -1,8 +1,8 @@
 diff --git a/src/font/shaper/harfbuzz.zig b/src/font/shaper/harfbuzz.zig
-index 9e50ac2..eb14639 100644
+index 9e50ac2..21004f8 100644
 --- a/src/font/shaper/harfbuzz.zig
 +++ b/src/font/shaper/harfbuzz.zig
-@@ -894,6 +894,187 @@ test "shape hebrew RTL" {
+@@ -894,6 +894,244 @@ test "shape hebrew RTL" {
      try testing.expectEqual(@as(usize, 1), count);
  }
  
@@ -37,15 +37,72 @@ index 9e50ac2..eb14639 100644
 +    const run = (try it.next(alloc)).?;
 +    try testing.expect(run.rtl);
 +    try testing.expectEqual(@as(u16, @intCast(len)), run.cells);
++    try testing.expectEqual(@as(u16, @intCast(40 - len)), run.offset);
 +    try testing.expectEqual(@as(?font.shape.TextRun, null), try it.next(alloc));
 +
-+    // First Hebrew letter sits at rightmost visual column; trailing '?' sits at visual 0.
-+    try testing.expectEqual(len - 1, try it.visualIndex(alloc, 0));
-+    try testing.expectEqual(@as(usize, 0), try it.visualIndex(alloc, len - 1));
-+    for (0..len) |logical| {
++    // Right-aligned: first Hebrew letter sits at rightmost column (39),
++    // trailing '?' sits at visual 40-len, and typing cursor sits immediately left of '?'.
++    try testing.expectEqual(@as(usize, 39), try it.visualIndex(alloc, 0));
++    try testing.expectEqual(40 - len, try it.visualIndex(alloc, len - 1));
++    try testing.expectEqual(40 - len - 1, try it.visualIndex(alloc, len));
++    for (0..40) |logical| {
 +        const vis = try it.visualIndex(alloc, logical);
 +        try testing.expectEqual(logical, it.logicalIndex(vis));
 +    }
++}
++
++test "shape hebrew auto-aligns right with symmetric indent and keeps LTR left" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++
++    var testdata = try testShaperWithFont(alloc, .julia_mono);
++    defer testdata.deinit();
++
++    var t = try terminal.Terminal.init(testing.io, alloc, .{ .cols = 40, .rows = 3 });
++    defer t.deinit(alloc);
++
++    var s = t.vtStream();
++    defer s.deinit();
++    // Row 0: Hebrew with 2-space indent -> right-aligned with 2-cell right margin.
++    // Row 1: English-first with Hebrew word -> stays left-aligned.
++    s.nextSlice("  הכל טוב\r\n  Hey שלום");
++
++    var state: terminal.RenderState = .empty;
++    defer state.deinit(alloc);
++    try state.update(alloc, &t);
++
++    var shaper = &testdata.shaper;
++
++    // Row 0: 7 Hebrew cells + 2-cell right margin -> visual offset 31.
++    var it_rtl = shaper.runIterator(.{
++        .grid = testdata.grid,
++        .cells = state.row_data.get(0).cells.slice(),
++        .bidi_direction = .auto,
++    });
++    const rtl_run = (try it_rtl.next(alloc)).?;
++    try testing.expect(rtl_run.rtl);
++    try testing.expectEqual(@as(u16, 7), rtl_run.cells);
++    try testing.expectEqual(@as(u16, 31), rtl_run.offset);
++    try testing.expectEqual(@as(?font.shape.TextRun, null), try it_rtl.next(alloc));
++
++    // Row 0 with bidi_direction = .ltr stays left-aligned.
++    var it_forced_ltr = shaper.runIterator(.{
++        .grid = testdata.grid,
++        .cells = state.row_data.get(0).cells.slice(),
++        .bidi_direction = .ltr,
++    });
++    const first_ltr_mode = (try it_forced_ltr.next(alloc)).?;
++    try testing.expectEqual(@as(u16, 0), first_ltr_mode.offset);
++
++    // Row 1: LTR-first mixed row stays left-aligned.
++    var it_mixed = shaper.runIterator(.{
++        .grid = testdata.grid,
++        .cells = state.row_data.get(1).cells.slice(),
++        .bidi_direction = .auto,
++    });
++    const mixed_first = (try it_mixed.next(alloc)).?;
++    try testing.expect(!mixed_first.rtl);
++    try testing.expectEqual(@as(u16, 0), mixed_first.offset);
 +}
 +
 +test "shape hebrew mixed with english tokens preserves token direction" {

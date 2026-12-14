@@ -1,0 +1,188 @@
+diff --git a/src/font/shaper/run.zig b/src/font/shaper/run.zig
+index e5d4f68..7535610 100644
+--- a/src/font/shaper/run.zig
++++ b/src/font/shaper/run.zig
+@@ -64,23 +64,27 @@ pub const RunIterator = struct {
+     // visual_runs is a slice owned by the shaper's Scratch;
+     // it remains valid as long as the scratch is not reused (i.e. within a single frame).
+     layout_ready: bool = false,
++    has_rtl_align: bool = false,
+     visual_runs: []const VisualRun = &.{},
+ 
+     /// The end of the cells to shape. Trailing blank cells are skipped even
+     /// with a background color, since the renderer draws backgrounds itself.
++    /// Expanded to `row_len` when an RTL-base segment right-aligns across the row.
+     max: usize,
++    row_len: usize,
+ 
+     pub fn init(
+         hooks: font.Shaper.RunIteratorHook,
+         opts: shape.RunOptions,
+     ) RunIterator {
+         const cells = opts.cells.items(.raw);
+-        var max = cells.len;
++        var row_len = cells.len;
+         // A spacer head is only ever in the last column and has nothing to
+         // shape, but isBlank keeps it because isEmpty counts it as content.
+-        if (max > 0 and cells[max - 1].wide == .spacer_head) max -= 1;
++        if (row_len > 0 and cells[row_len - 1].wide == .spacer_head) row_len -= 1;
++        var max = row_len;
+         while (max > 0 and cells[max - 1].isBlank()) max -= 1;
+-        return .{ .hooks = hooks, .opts = opts, .max = max };
++        return .{ .hooks = hooks, .opts = opts, .max = max, .row_len = row_len };
+     }
+ 
+     /// Buffers the shaper keeps for the iterator and reuses across rows.
+@@ -126,6 +130,13 @@ pub const RunIterator = struct {
+             const bidi_run_end: usize = bidi_run_start + @as(usize, @intCast(bidi_run.len));
+             assert(self.i >= bidi_run_start and self.i < bidi_run_end);
+ 
++            // Skip blank/space padding runs introduced by RTL right-alignment
++            // so we never shape empty margin columns.
++            if (self.has_rtl_align and isPaddingRun(cells, bidi_run)) {
++                self.i = bidi_run_end;
++                continue;
++            }
++
+             // Track the font for our current run.
+             var current_font: font.Collection.Index = .{};
+             var have_font = false;
+@@ -411,29 +422,33 @@ pub const RunIterator = struct {
+             return;
+         }
+ 
+-        // Build bidi inputs from logical cells. Each stretch between vertical
+-        // borders (tmux/vim splits, TUI tables) is its own paragraph, so RTL
+-        // text never swaps across a border.
++        // Build bidi inputs across the full row width so RTL-base segments
++        // right-align cleanly inside the row (or between vertical borders).
++        const layout_len = self.row_len;
+         scratch.codepoints.clearRetainingCapacity();
+-        try scratch.codepoints.ensureTotalCapacity(alloc, self.max);
+-        for (cells[0..self.max]) |cell| scratch.codepoints.appendAssumeCapacity(bidiCodepoint(cell));
++        try scratch.codepoints.ensureTotalCapacity(alloc, layout_len);
++        for (cells[0..layout_len]) |cell| scratch.codepoints.appendAssumeCapacity(bidiCodepoint(cell));
+         const codepoints = scratch.codepoints.items;
+ 
+         scratch.runs.clearRetainingCapacity();
+         var start: usize = 0;
+-        while (start < self.max) {
++        while (start < layout_len) {
+             var end = start;
+-            while (end < self.max and !isSegmentBorder(codepoints[end])) end += 1;
++            while (end < layout_len and !isSegmentBorder(codepoints[end])) end += 1;
+ 
+-            // Spaces at a segment's edges stay put, next to their border.
++            // Trim leading/trailing spaces inside the segment. LTR segments
++            // stay left-aligned; RTL segments mirror their padding so content
++            // right-aligns while preserving symmetric indent/pane margins.
+             var a = start;
+             while (a < end and codepoints[a] == ' ') a += 1;
+             var b = end;
+             while (b > a and codepoints[b - 1] == ' ') b -= 1;
+-            if (a > start) try appendIdentityRun(alloc, scratch, start, a);
+-            if (b > a) try self.appendSegmentRuns(alloc, codepoints[a..b], a);
+-            if (end > b) try appendIdentityRun(alloc, scratch, b, end);
+-            if (end < self.max) try scratch.runs.append(alloc, .{
++            if (b > a) {
++                try self.appendSegmentRuns(alloc, codepoints[a..b], start, a, b, end);
++            } else if (end > start) {
++                try appendIdentityRun(alloc, scratch, start, end);
++            }
++            if (end < layout_len) try scratch.runs.append(alloc, .{
+                 .visual_start = @intCast(end),
+                 .logical_start = @intCast(end),
+                 .len = 1,
+@@ -441,6 +456,7 @@ pub const RunIterator = struct {
+             });
+             start = end + 1;
+         }
++        if (self.has_rtl_align) self.max = layout_len;
+         self.visual_runs = scratch.runs.items;
+     }
+ 
+@@ -457,7 +473,10 @@ pub const RunIterator = struct {
+         self: *RunIterator,
+         alloc: Allocator,
+         codepoints: []const u21,
+-        offset: usize,
++        start: usize,
++        a: usize,
++        b: usize,
++        end: usize,
+     ) !void {
+         const scratch = self.hooks.scratch();
+         const layout = try itijah.resolveVisualLayoutScratch(
+@@ -467,19 +486,47 @@ pub const RunIterator = struct {
+             .{
+                 .base_dir = switch (self.opts.bidi_direction) {
+                     // Take the direction from the first strong letter (UAX #9
+-                    // P2), so a Farsi sentence keeps its trailing punctuation at
+-                    // its end; text with no strong letter stays LTR.
++                    // P2), so an RTL sentence right-aligns and keeps trailing
++                    // punctuation at its end; text with no strong letter stays LTR.
+                     .auto => .auto_ltr,
+                     .ltr => .ltr,
+                 },
+             },
+         );
+-        try scratch.runs.ensureUnusedCapacity(alloc, layout.runs.len);
+-        for (layout.runs) |run| {
+-            var r = run;
+-            r.visual_start += @intCast(offset);
+-            r.logical_start += @intCast(offset);
+-            scratch.runs.appendAssumeCapacity(r);
++        if (layout.base_level == 1) {
++            self.has_rtl_align = true;
++            const trailing = end - b;
++            const leading = a - start;
++            try scratch.runs.ensureUnusedCapacity(alloc, layout.runs.len + 2);
++            if (trailing > 0) scratch.runs.appendAssumeCapacity(.{
++                .visual_start = @intCast(start),
++                .logical_start = @intCast(b),
++                .len = @intCast(trailing),
++                .is_rtl = true,
++            });
++            const vis_offset = start + trailing;
++            for (layout.runs) |run| {
++                var r = run;
++                r.visual_start += @intCast(vis_offset);
++                r.logical_start += @intCast(a);
++                scratch.runs.appendAssumeCapacity(r);
++            }
++            if (leading > 0) scratch.runs.appendAssumeCapacity(.{
++                .visual_start = @intCast(end - leading),
++                .logical_start = @intCast(start),
++                .len = @intCast(leading),
++                .is_rtl = true,
++            });
++        } else {
++            try scratch.runs.ensureUnusedCapacity(alloc, layout.runs.len + 2);
++            if (a > start) try appendIdentityRun(alloc, scratch, start, a);
++            for (layout.runs) |run| {
++                var r = run;
++                r.visual_start += @intCast(a);
++                r.logical_start += @intCast(a);
++                scratch.runs.appendAssumeCapacity(r);
++            }
++            if (end > b) try appendIdentityRun(alloc, scratch, b, end);
+         }
+     }
+ 
+@@ -727,6 +774,16 @@ fn findVisualRun(visual_runs: []const VisualRun, visual_index: usize) ?VisualRun
+     return null;
+ }
+ 
++fn isPaddingRun(cells: []const terminal.page.Cell, run: VisualRun) bool {
++    const end: usize = @intCast(run.logicalEnd());
++    for (cells[@intCast(run.logical_start)..end]) |cell| {
++        if (cell.hasGrapheme()) return false;
++        const cp = cell.codepoint();
++        if (cp != 0 and cp != ' ') return false;
++    }
++    return true;
++}
++
+ /// Returns a style that when compared must be identical for a run to
+ /// continue.
+ fn comparableStyle(style: terminal.Style, rtl: bool) terminal.Style {
